@@ -1,0 +1,291 @@
+{
+  "complete": true,
+  "conversations": 1000,
+  "turns_expected": 4000,
+  "elapsed_seconds": 3611.6417452309997,
+  "channels": {
+    "web": {
+      "planned": 400,
+      "started": 395,
+      "missing": 40,
+      "timely_percentage": 84.5,
+      "meets_3s": false,
+      "answered": 360,
+      "within_3s": 338,
+      "p95_ms": 7203,
+      "windows": [
+        {
+          "window": 0,
+          "answered": 34,
+          "within_3s": 33,
+          "p95_ms": 2559
+        },
+        {
+          "window": 1,
+          "answered": 31,
+          "within_3s": 30,
+          "p95_ms": 2494
+        },
+        {
+          "window": 2,
+          "answered": 30,
+          "within_3s": 28,
+          "p95_ms": 7203
+        },
+        {
+          "window": 3,
+          "answered": 32,
+          "within_3s": 28,
+          "p95_ms": 10016
+        },
+        {
+          "window": 4,
+          "answered": 28,
+          "within_3s": 28,
+          "p95_ms": 2441
+        },
+        {
+          "window": 5,
+          "answered": 27,
+          "within_3s": 27,
+          "p95_ms": 2486
+        },
+        {
+          "window": 6,
+          "answered": 32,
+          "within_3s": 31,
+          "p95_ms": 2510
+        },
+        {
+          "window": 7,
+          "answered": 27,
+          "within_3s": 25,
+          "p95_ms": 6143
+        },
+        {
+          "window": 8,
+          "answered": 30,
+          "within_3s": 28,
+          "p95_ms": 8960
+        },
+        {
+          "window": 9,
+          "answered": 32,
+          "within_3s": 31,
+          "p95_ms": 2440
+        },
+        {
+          "window": 10,
+          "answered": 28,
+          "within_3s": 24,
+          "p95_ms": 10057
+        },
+        {
+          "window": 11,
+          "answered": 29,
+          "within_3s": 25,
+          "p95_ms": 10040
+        }
+      ],
+      "by_turn": [
+        {
+          "answered": 100,
+          "within_3s": 100,
+          "p95_ms": 1256
+        },
+        {
+          "answered": 100,
+          "within_3s": 100,
+          "p95_ms": 2277
+        },
+        {
+          "answered": 95,
+          "within_3s": 90,
+          "p95_ms": 6143
+        },
+        {
+          "answered": 65,
+          "within_3s": 48,
+          "p95_ms": 11152
+        }
+      ]
+    },
+    "whatsapp": {
+      "planned": 3600,
+      "started": 3600,
+      "missing": 0,
+      "timely_percentage": 98.66666666666667,
+      "meets_3s": true,
+      "answered": 3600,
+      "within_3s": 3552,
+      "p95_ms": 2830,
+      "windows": [
+        {
+          "window": 0,
+          "answered": 293,
+          "within_3s": 286,
+          "p95_ms": 2847
+        },
+        {
+          "window": 1,
+          "answered": 301,
+          "within_3s": 294,
+          "p95_ms": 2834
+        },
+        {
+          "window": 2,
+          "answered": 301,
+          "within_3s": 301,
+          "p95_ms": 2789
+        },
+        {
+          "window": 3,
+          "answered": 299,
+          "within_3s": 297,
+          "p95_ms": 2799
+        },
+        {
+          "window": 4,
+          "answered": 300,
+          "within_3s": 300,
+          "p95_ms": 2795
+        },
+        {
+          "window": 5,
+          "answered": 301,
+          "within_3s": 296,
+          "p95_ms": 2841
+        },
+        {
+          "window": 6,
+          "answered": 298,
+          "within_3s": 290,
+          "p95_ms": 2865
+        },
+        {
+          "window": 7,
+          "answered": 301,
+          "within_3s": 298,
+          "p95_ms": 2852
+        },
+        {
+          "window": 8,
+          "answered": 301,
+          "within_3s": 299,
+          "p95_ms": 2816
+        },
+        {
+          "window": 9,
+          "answered": 299,
+          "within_3s": 299,
+          "p95_ms": 2808
+        },
+        {
+          "window": 10,
+          "answered": 300,
+          "within_3s": 298,
+          "p95_ms": 2831
+        },
+        {
+          "window": 11,
+          "answered": 301,
+          "within_3s": 289,
+          "p95_ms": 2840
+        },
+        {
+          "window": 12,
+          "answered": 5,
+          "within_3s": 5,
+          "p95_ms": 2778
+        }
+      ],
+      "by_turn": [
+        {
+          "answered": 900,
+          "within_3s": 900,
+          "p95_ms": 1827
+        },
+        {
+          "answered": 900,
+          "within_3s": 893,
+          "p95_ms": 2837
+        },
+        {
+          "answered": 900,
+          "within_3s": 889,
+          "p95_ms": 2835
+        },
+        {
+          "answered": 900,
+          "within_3s": 870,
+          "p95_ms": 2857
+        }
+      ]
+    }
+  },
+  "gateway_states": [
+    {
+      "status": "accepted",
+      "count": 3600
+    }
+  ],
+  "receipts": {
+    "expected": 3600,
+    "recorded": 3600,
+    "matched": 3600,
+    "unmatched": 0
+  },
+  "peaks": {
+    "gateway_pending": 1,
+    "runtime_queued": 2,
+    "runtime_running": 4,
+    "connections": 25
+  },
+  "errors": {
+    "web / page.waitForFunction": 35
+  },
+  "model_seconds_per_inference": 1.0,
+  "stagger_seconds": 3600,
+  "model_calls": {
+    "text": 3000,
+    "okf_read": 1995,
+    "verify_and_get_customer": 1000,
+    "generate_payment_offer": 995
+  },
+  "runtime_states": {
+    "succeeded": 7595
+  },
+  "simulated_agreements": 995,
+  "sessions_with_agreement": 995,
+  "web_backend_observation": {
+    "succeeded_turns": 395,
+    "summary_requests": 95,
+    "results_with_summary": 95,
+    "identity_confirmations": 100,
+    "web_timeout_by_turn": {
+      "identity": 5,
+      "payment": 30
+    },
+    "planned_payment_turns_not_sent": 5
+  },
+  "web_followup": {
+    "tool_details_shown": {
+      "sessions": 8,
+      "planned": 32,
+      "within_3s": 28,
+      "pix_planned": 8,
+      "pix_within_3s": 5,
+      "timeouts": {
+        "missing_from_dom": 1
+      }
+    },
+    "tool_details_hidden": {
+      "sessions": 8,
+      "planned": 32,
+      "within_3s": 32,
+      "pix_planned": 8,
+      "pix_within_3s": 8,
+      "timeouts": {}
+    }
+  }
+}

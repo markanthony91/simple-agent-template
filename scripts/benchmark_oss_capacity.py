@@ -681,6 +681,15 @@ def main():
         parser.error("invalid local test dimensions")
     if args.output.exists():
         parser.error("output already exists")
+    with local_lab(args, Model) as (replica, provider, token, dsn, _env):
+        if args.replica_loss:
+            return asyncio.run(replica_loss(replica, provider, token, args.output))
+        bases = [replica(str(i))[0] for i in range(args.replicas)]
+        return asyncio.run(run_load(bases, token, dsn, args, provider))
+
+
+@contextmanager
+def local_lab(args, model_handler):
     with (
         tempfile.TemporaryDirectory(prefix="oss-runtime-lab-") as directory,
         ExitStack() as stack,
@@ -755,7 +764,7 @@ def main():
                 return True
 
         wait_ready(redis_ready, redis_process)
-        provider = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        provider = ThreadingHTTPServer(("127.0.0.1", 0), model_handler)
         provider.delay = args.model_seconds
         provider.gates = {}
         provider.calls = Counter()
@@ -820,10 +829,7 @@ def main():
                 raise
             return base, process
 
-        if args.replica_loss:
-            return asyncio.run(replica_loss(replica, provider, token, args.output))
-        bases = [replica(str(i))[0] for i in range(args.replicas)]
-        return asyncio.run(run_load(bases, token, dsn, args, provider))
+        yield replica, provider, token, dsn, env
 
 
 if __name__ == "__main__":
