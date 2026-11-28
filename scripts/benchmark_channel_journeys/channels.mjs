@@ -90,17 +90,18 @@ const stamp = () => String(Math.floor(Date.now() / 1000));
 const channelFor = (i) =>
   i % 10 === Math.floor(i / 10) % 2 ? "web" : "whatsapp";
 const started = { web: 0, whatsapp: 0 };
+const journeyTurns = [
+  ["Olá!", "olá"],
+  ["Qual o dia do plantão?", null],
+  ["Sou João da Silva, CPF de teste 12345678900.", "identidade confirmada"],
+  ["Quero pagar à vista por PIX.", "para fechar nestas condições"],
+  ["Confirmo o acordo", "código dummy:"],
+];
 async function journey(i, start) {
   const route = c.routes[i % 2],
     thread = c.threads[i],
     from = String(5511000000000 + i);
   const channel = channelFor(i);
-  const cases = [
-    ["Olá!", "olá"],
-    ["Qual o dia do plantão?", i % 2 ? "sexta" : "segunda"],
-    ["Sou João da Silva, CPF de teste 12345678900.", "identidade confirmada"],
-    ["Confirmo o pagamento à vista por PIX.", "resumo"],
-  ];
   let browser;
   let turn = 0;
   try {
@@ -123,7 +124,8 @@ async function journey(i, start) {
       );
       assert.ok(await store.finishBinding(thread, "active"));
     }
-    for (const [q, expect] of cases) {
+    for (const [q, marker] of journeyTurns) {
+      const expect = marker ?? (i % 2 ? "sexta" : "segunda");
       started[channel]++;
       let ms;
       if (browser) ms = await browser.turn(q, expect);
@@ -189,7 +191,7 @@ function reportChannels() {
         ...stats(rows.filter((r) => r.window === w)),
       }));
     const planned =
-      c.threads.filter((_, i) => channelFor(i) === channel).length * 4;
+      c.threads.filter((_, i) => channelFor(i) === channel).length * journeyTurns.length;
     const timely = rows.filter((r) => r.ms <= 3000).length;
     counts[channel] = {
       planned,
@@ -199,7 +201,7 @@ function reportChannels() {
       meets_3s: timely * 100 >= 95 * planned,
       ...stats(rows),
       windows,
-      by_turn: [0, 1, 2, 3].map((t) => stats(rows.filter((r) => r.turn === t))),
+      by_turn: journeyTurns.map((_, t) => stats(rows.filter((r) => r.turn === t))),
     };
   }
   return counts;
@@ -307,7 +309,7 @@ try {
       {
         complete: true,
         conversations: c.users,
-        turns_expected: c.users * 4,
+        turns_expected: c.users * journeyTurns.length,
         elapsed_seconds: (performance.now() - start) / 1000,
         channels: counts,
         web_pix_visible_after_reload: webPixAfterReload,
@@ -323,7 +325,7 @@ try {
   );
   console.log(JSON.stringify({ counts, errors: errors.slice(0, 5) }));
   await rm(c.output + ".partial", { force: true });
-  if (errors.length || samples.length !== c.users * 4) process.exitCode = 1;
+  if (errors.length || samples.length !== c.users * journeyTurns.length) process.exitCode = 1;
   else if (!Object.values(counts).every((c) => c.meets_3s))
     process.exitCode = 2;
 } finally {

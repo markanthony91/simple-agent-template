@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 import yaml
 
+from tests.support.payment_consent import accept_payment
 from simple_agent.services.offer_policy import resolve_offer_discount, validate_policy
 from simple_agent.services.session_store import SessionStore
 from simple_agent.tools import payment_tools
@@ -69,7 +70,7 @@ def test_tier_generates_correct_cash_payment(isolated, days, discount, total, me
         state["fixture"]["eligibility"]["max_discount_percentage"] = "0"
     read_policy(rt)
     args = dict(payment_type="cash", method=method, policy_path=PATH)
-    result = call(payment_tools.generate_payment_offer, rt, **args)
+    result = accept_payment(rt, **args)
     assert result["created"], result
     assert result["offer"]["discount_percentage"] == discount
     assert result["offer"]["negotiated_amount"] == total

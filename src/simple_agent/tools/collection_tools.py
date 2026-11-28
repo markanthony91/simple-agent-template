@@ -99,6 +99,7 @@ def _verify_identity(
     )
     state["identity_verified"] = verified
     if not verified:
+        state.pop("pending_payment_quote", None)
         state["debt_read"] = False
         state.pop("verification_id", None)
         state["offers"] = {}

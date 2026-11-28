@@ -23,6 +23,7 @@ from simple_agent.services.offer_policy import (
     DownPaymentRequired,
     policy_document_scope,
 )
+from simple_agent.services.payment_quote import confirmed_quote
 from simple_agent.services.payment_policy import (
     validate_requested_payment_policy,
     validate_payment_policy,
@@ -113,38 +114,18 @@ def generate_payment_offer(
     down_payment_amount: str = "0",
     discount_percentage: str | None = None,
 ) -> str:
-    """Generate and persist an offer, agreement and dummy PIX/boleto atomically.
+    """Simulate the policy-approved terms and show the exact quote to the customer.
 
-    The indexed agreement and issued instruction are saved with the session.
-    Future second-copy requests must retrieve them, not generate a new offer.
-
-    policy_path must be the exact published OKF policy previously read by the
-    agent. The backend validates its receipt, scope, lifecycle and terms and
-    applies its creditor-defined discount. For policies with overdue discount
-    ceilings, omit discount_percentage unless the customer explicitly requests
-    a discount; then use only a percentage found in the policy. The backend
-    checks it against the current overdue tier and an explicit current_amount
-    discount basis. Policies without that basis
-    cannot generate a positive discount.
-    A customer-proposed percentage alone is not authorization; do not invent
-    policy terms. No internal human approval or second confirmation is required.
-    Interpret the customer's current choice from the whole conversation, including
-    short confirmations and terms supplied in earlier turns. The latest change or
-    refusal supersedes earlier choices. Never call for a refusal, an informational
-    question or unclear intent. Ask only for missing terms; do not ask the customer
-    to repeat known terms. Do not infer a payment method when policy allows several.
-    For installments, always supply the selected count; absence is not one installment.
-    down_payment_amount is optional, in BRL as a decimal string (e.g. "1000.00").
-    Omit it unless the customer chose an entry. installments counts ALL payments,
-    including the entry: entry plus three later payments means installments=4.
-    The entry is the first payment; the remaining total is split among the others.
-    Never invent an entry or calculate it with the model/calculator. If the policy
-    requires one, down_payment_required returns minimum_down_payment_amount; ask
-    whether the customer can pay that amount, then reuse it after confirmation.
-    Only created=true authorizes presenting the exact returned schedule and code.
-    An auxiliary policy is not executable. On canonical_policy_required, read
-    canonical_policy_path with okf_read, then retry once with that exact path and
-    the customer's existing choices. Never treat the navigation hint as approval.
+    Use this tool for personal quotes and installment simulations, including when
+    the user only wants to compare prices. Never calculate a quote in the model.
+    Use the canonical policy_path from okf_read; omit a discount unless requested
+    within the published tier and basis. Pass the chosen method and installment
+    count (including any entry). Ask for missing terms rather than guessing.
+    If down_payment_required, ask the customer what entry they want to pay.
+    If canonical_policy_required, read the returned canonical path and retry.
+    A simulation returns simulated=true and cannot issue a payment code. Only
+    after the customer explicitly confirms the displayed quote, call again with
+    the same terms. Only created=true confirms an agreement and dummy payment.
     """
     if payment_type == "installment" and installments is None:
         return _json(
@@ -172,6 +153,7 @@ def generate_payment_offer(
                 return _json(
                     {"created": False, "reason": "identity_verification_required"}
                 )
+            requested_discount = discount_percentage
             try:
                 policy_path, discount_percentage, _sole_method = (
                     validate_requested_payment_policy(
@@ -207,7 +189,7 @@ def generate_payment_offer(
                 return _json({"created": False, "reason": reason})
             message_id, _ = latest_user_message(runtime)
             offer = _generate_offer(
-                state,
+                {**state, "offers": {}},
                 payment_type,
                 installments,
                 discount_percentage,
@@ -224,8 +206,66 @@ def generate_payment_offer(
                 validate_payment_policy(state, candidate, method)
             except (ValueError, ArithmeticError) as exc:
                 raise _CompositeError(str(exc)) from exc
+            pending = state.get("pending_payment_quote")
+            matches = False
+            if pending and pending["method"] == method:
+                previous = pending["offer"]
+                matches = all(
+                    previous.get(k) == offer.get(k)
+                    for k in (
+                        "customer_id",
+                        "debt_id",
+                        "payment_type",
+                        "debt_amount",
+                        "negotiated_amount",
+                        "discount_amount",
+                        "discount_percentage",
+                        "installments",
+                        "installment_schedule",
+                        "down_payment_amount",
+                        "policy_source",
+                        "snapshot_id",
+                    )
+                )
+            accepted = matches and confirmed_quote(
+                runtime.state.get("messages", []), message_id, pending
+            )
+            if matches:
+                existing = state["agreements"].get(previous["offer_id"])
+                fresh = datetime.now(timezone.utc) < datetime.fromisoformat(
+                    previous["expires_at"]
+                )
+                if (
+                    existing
+                    and existing.get("authorization_message_id") == message_id
+                    and accepted
+                ):
+                    offer = previous
+                elif (
+                    fresh
+                    and not existing
+                    and (accepted or previous["source_message_id"] == message_id)
+                ):
+                    offer = previous
+                else:
+                    accepted = False
+            if not accepted:
+                state["pending_payment_quote"] = {
+                    "method": method,
+                    "offer": offer,
+                    "requested_discount": requested_discount,
+                }
+                return _json(
+                    {
+                        "created": False,
+                        "simulated": True,
+                        "method": method,
+                        "offer": offer,
+                    }
+                )
+            state["offers"][offer["offer_id"]] = offer
             agreement = _create_agreement(
-                state, offer["offer_id"], message_id, "customer_requested_terms"
+                state, offer["offer_id"], message_id, "explicit_confirmation"
             )
             if not agreement.get("created"):
                 raise _CompositeError(agreement.get("reason"))
@@ -322,7 +362,8 @@ def _email_plan(
     context: dict[str, str], scope_id: int = 1
 ) -> tuple[dict, dict[str, str]]:
     catalog = request_json(
-        "/api/engine/v1/channels", timeout=5,
+        "/api/engine/v1/channels",
+        timeout=5,
         **({"scope_id": scope_id} if scope_id > 1 else {}),
     )
     channels = catalog.get("channels")
@@ -551,8 +592,7 @@ def send_payment_instruction_for_session(
         scope_id = state.get("portfolio_scope_id", 1)
     try:
         catalog, values = (
-            _email_plan(context, scope_id)
-            if scope_id > 1 else _email_plan(context)
+            _email_plan(context, scope_id) if scope_id > 1 else _email_plan(context)
         )
     except ChannelConsoleError as exc:
         return {"sent": False, "reason": exc.code}

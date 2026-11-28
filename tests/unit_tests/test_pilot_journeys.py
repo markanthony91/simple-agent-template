@@ -6,6 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from tests.support.payment_consent import accept_payment
 from langchain.tools import ToolRuntime
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -104,8 +105,7 @@ def test_happy_pilot_generates_offer_agreement_and_payment(isolated, monkeypatch
         call(tools.get_customer, rt, cpf="12345678900")["debt"]["current_amount"]
         == "5873.42"
     )
-    result = call(
-        payment_tools.generate_payment_offer,
+    result = accept_payment(
         rt,
         payment_type="installment",
         method=method,
@@ -381,7 +381,7 @@ def test_negative_draft_identity_and_excess_terms(isolated):
         ),
         **args,
     )
-    assert creditor_offer["created"]
+    assert creditor_offer["simulated"] and not creditor_offer["created"]
     assert creditor_offer["offer"]["discount_percentage"] == "0"
     assert (
         payment_tools.generate_payment_offer.args["discount_percentage"]["default"]
@@ -422,7 +422,7 @@ def test_negative_draft_identity_and_excess_terms(isolated):
 
 
 @pytest.mark.parametrize("reply", ["Sim", "Pode emitir", "Vamos nessa"])
-def test_offer_accepts_contextual_confirmation(isolated, reply):
+def test_contextual_confirmation_without_rendered_quote_only_simulates(isolated, reply):
     seed(isolated, approve=True)
     rt = conversation_runtime("context-confirmation", "Quero em 3 parcelas", reply)
     rt.state["messages"].insert(
@@ -438,7 +438,8 @@ def test_offer_accepts_contextual_confirmation(isolated, reply):
         policy_path=PATH,
         installments=3,
     )
-    assert result["created"]
+    assert result["simulated"] and not result["created"]
+    assert_no_financial_action("context-confirmation")
     assert result["offer"]["installments"] == 3
 
 
@@ -460,8 +461,9 @@ def test_offer_accepts_method_in_later_turn(isolated, method, payment_type, coun
         policy_path=PATH,
         installments=count,
     )
-    assert result["created"]
-    assert result["payment"]["method"] == method
+    assert result["simulated"] and not result["created"]
+    assert_no_financial_action("later-method")
+    assert result["method"] == method
 
 
 def test_policy_must_be_read_before_offer(isolated):

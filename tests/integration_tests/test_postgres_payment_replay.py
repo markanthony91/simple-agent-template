@@ -13,6 +13,7 @@ import pytest
 
 from scripts.apply_postgres_migrations import main as migrate
 from simple_agent.tools import payment_tools
+from tests.support.payment_consent import reply_to_quote
 from tests.unit_tests.test_offer_scenarios import call, generate, prepared, runtime
 
 
@@ -72,6 +73,19 @@ def test_parallel_offers_and_crash_after_email_acceptance(
     migrate()
     key = f"payment-replay-{uuid4()}"
     rt = prepared(isolated, key)
+    preview = generate(rt, "cash", "pix", 1)
+    with psycopg.connect(dsn) as db:
+        state = db.execute(
+            "SELECT state FROM runtime.sessions WHERE id=%s", (key,)
+        ).fetchone()[0]
+        assert not any(
+            state.get(k) for k in ("offers", "agreements", "payments", "deliveries")
+        )
+        assert not db.execute(
+            "SELECT 1 FROM runtime.payment_agreements WHERE origin_session_id=%s",
+            (key,),
+        ).fetchone()
+    reply_to_quote(rt, preview)
     with ThreadPoolExecutor(max_workers=4) as workers:
         results = list(workers.map(lambda _: generate(rt, "cash", "pix", 1), range(4)))
     assert all(result == results[0] for result in results)

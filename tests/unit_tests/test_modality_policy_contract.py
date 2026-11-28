@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.support.payment_consent import accept_payment
 from simple_agent.services.offer_policy import terms_for_payment_type, validate_policy
 from simple_agent.services.session_store import SessionStore
 from simple_agent.tools.payment_tools import (
@@ -63,10 +64,13 @@ def test_one_canonical_preserves_cash_tiers_and_zero_installment_discount(
         method="pix",
         policy_path=PATH,
     )
-    assert pix["created"] and pix["offer"]["discount_percentage"] == discount
+    assert (
+        pix["simulated"]
+        and not pix["created"]
+        and pix["offer"]["discount_percentage"] == discount
+    )
     installment, _ = prepare(isolated, "installment", days=days)
-    boleto = call(
-        generate_payment_offer,
+    boleto = accept_payment(
         installment,
         payment_type="installment",
         installments=3,
@@ -122,7 +126,9 @@ def test_minimum_installment_exact_boundary(isolated):
         policy_path=PATH,
     )
     assert (
-        result["created"] and result["offer"]["installment_schedule"] == ["200.00"] * 3
+        result["simulated"]
+        and not result["created"]
+        and result["offer"]["installment_schedule"] == ["200.00"] * 3
     )
 
 
@@ -139,16 +145,20 @@ def test_initial_discount_does_not_erase_overdue_tiers(isolated, days):
     result = call(
         generate_payment_offer, rt, payment_type="cash", method="pix", policy_path=PATH
     )
-    assert result["created"] and result["offer"]["discount_percentage"] == "3"
+    assert (
+        result["simulated"]
+        and not result["created"]
+        and result["offer"]["discount_percentage"] == "3"
+    )
     assert result["offer"]["negotiated_amount"] == "5697.22"
     assert cash["discount_tiers"] == TIERS["discount_tiers"]
     with pytest.raises(ValueError, match="policy_terms_exceeded"):
         validate_policy(SessionStore().read("initial"), PATH, "cash", 1, Decimal("5"))
 
 
-@pytest.mark.parametrize("days,created", [(180, True), (181, False)])
+@pytest.mark.parametrize("days,available", [(180, True), (181, False)])
 def test_mandatory_down_payment_never_becomes_equal_installments(
-    isolated, days, created
+    isolated, days, available
 ):
     rt, _ = prepare(isolated, "entry", days=days)
     path = isolated.bundle_root(isolated.active_bundle_id()) / PATH
@@ -169,13 +179,13 @@ def test_mandatory_down_payment_never_becomes_equal_installments(
         method="boleto",
         policy_path=PATH,
     )
-    assert result["created"] is created
-    if not created:
+    assert result["created"] is False
+    assert bool(result.get("simulated")) is available
+    if not available:
         assert result["reason"] == "down_payment_required"
         assert result["minimum_down_payment_amount"] == "1174.69"
         assert_no_financial_action("entry")
-        accepted = call(
-            generate_payment_offer,
+        accepted = accept_payment(
             rt,
             payment_type="installment",
             installments=3,
@@ -203,7 +213,7 @@ def test_optional_entry_is_atomic_idempotent_and_retrievable(isolated):
         policy_path=PATH,
         down_payment_amount="1000.00",
     )
-    result = call(generate_payment_offer, rt, **args)
+    result = accept_payment(rt, **args)
     assert result["created"]
     assert result["offer"]["installment_schedule"] == ["1000.00", "2436.71", "2436.71"]
     assert result["offer"]["negotiated_amount"] == "5873.42"
@@ -314,8 +324,7 @@ def test_actual_candidate_document_with_runtime_tools(
         state["fixture"]["institution"] = meta["institution"]
         state["fixture"]["product"] = meta["product"]
     read_policy(rt)
-    result = call(
-        generate_payment_offer,
+    result = accept_payment(
         rt,
         payment_type=kind,
         installments=1 if kind == "cash" else 3,
@@ -343,8 +352,7 @@ def test_canonical_overdue_override_follows_published_policy(
         state["fixture"].update(institution="will-bank", product="cartao_de_credito")
         state["fixture"]["eligibility"]["max_installments"] = legacy_customer_limit
     read_policy(rt)
-    result = call(
-        generate_payment_offer,
+    result = accept_payment(
         rt,
         payment_type="installment",
         installments=12,

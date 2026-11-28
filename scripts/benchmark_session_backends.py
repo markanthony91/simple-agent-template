@@ -61,12 +61,14 @@ def main() -> None:
     ) as root:
         os.environ["OKF_DATA_ROOT"] = str(Path(root) / "okf")
         os.environ["SIMULATOR_ROOT"] = str(Path(root) / "simulator")
+        os.environ["TOOL_REGISTRY_ROOT"] = str(Path(root) / "tools")
 
         from langchain.tools import ToolRuntime
-        from langchain_core.messages import HumanMessage
+        from langchain_core.messages import AIMessage, HumanMessage
 
         from simple_agent.services.okf_store import PersistentOKFStore
         from simple_agent.services.session_store import SessionStore
+        from simple_agent.services import payment_quote
         from simple_agent.services.simulator_store import SimulatorStore
         from simple_agent.tools import collection_tools, okf_tools
 
@@ -142,19 +144,39 @@ def main() -> None:
             if verified.get("verified") is not True:
                 raise RuntimeError("synthetic_demo_identity_failed")
             okf_tools.okf_read.func(path=POLICY_PATH, runtime=contract_rt)
-            contract_offer = json.loads(
-                payment_tools.generate_payment_offer.func(
-                    payment_type="installment",
-                    installments=3,
-                    method="boleto",
-                    policy_path=POLICY_PATH,
-                    runtime=runtime(
-                        contract_key,
-                        "Quero pagar em três parcelas por boleto",
-                        "contract-payment",
-                    ),
+
+            def confirmed_boleto(key: str, request_id: str) -> dict:
+                rt = runtime(key, "Quero pagar em três parcelas por boleto", request_id)
+
+                def offer() -> dict:
+                    return json.loads(
+                        payment_tools.generate_payment_offer.func(
+                            payment_type="installment",
+                            installments=3,
+                            method="boleto",
+                            policy_path=POLICY_PATH,
+                            runtime=rt,
+                        )
+                    )
+
+                preview = offer()
+                if preview.get("created") is not False or not preview.get("simulated"):
+                    raise RuntimeError("synthetic_demo_preview_failed")
+                summary = payment_quote.preview(preview["offer"], preview["method"])
+                rt.state["messages"].extend(
+                    [
+                        AIMessage(
+                            content=summary,
+                            additional_kwargs={
+                                "payment_quote_id": preview["offer"]["offer_id"]
+                            },
+                        ),
+                        HumanMessage(content="Confirmo o acordo", id=str(uuid4())),
+                    ]
                 )
-            )
+                return offer()
+
+            contract_offer = confirmed_boleto(contract_key, "contract-payment")
             if contract_offer.get("created") is not True:
                 raise RuntimeError("synthetic_demo_payment_failed")
             if not json.loads(
@@ -263,21 +285,9 @@ def main() -> None:
                 if verified.get("verified") is not True:
                     raise RuntimeError("synthetic_payment_identity_failed")
                 okf_tools.okf_read.func(path=POLICY_PATH, runtime=payment_rt)
-                offer = json.loads(
-                    timed(
-                        "generate_payment_offer",
-                        lambda: payment_tools.generate_payment_offer.func(
-                            payment_type="installment",
-                            installments=3,
-                            method="boleto",
-                            policy_path=POLICY_PATH,
-                            runtime=runtime(
-                                payment_key,
-                                "Quero pagar em três parcelas por boleto",
-                                f"payment-{index}",
-                            ),
-                        ),
-                    )
+                offer = timed(
+                    "generate_payment_offer",
+                    lambda: confirmed_boleto(payment_key, f"payment-{index}"),
                 )
                 if offer.get("created") is not True:
                     raise RuntimeError(f"synthetic_payment_offer_failed:{offer}")
@@ -352,7 +362,12 @@ def main() -> None:
                 )
         print(
             json.dumps(
-                {"iterations": iterations, "concurrency": workers, "results": results},
+                {
+                    "iterations": iterations,
+                    "concurrency": workers,
+                    "generate_payment_offer_measurement": "quote_and_confirmation",
+                    "results": results,
+                },
                 indent=2,
             )
         )
