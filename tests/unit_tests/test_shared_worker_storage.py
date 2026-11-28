@@ -163,3 +163,68 @@ def test_historical_markdown_is_copied_byte_for_byte(monkeypatch, tmp_path):
     copy = PersistentOKFStore(tmp_path / "reader").bundle_root("v1")
     assert (copy / "index.md").read_bytes() == (original / "index.md").read_bytes()
     assert (copy / "empty.md").read_bytes() == b""
+
+
+def test_private_transport_bounds_payload_and_rejects_redirects(monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    seen = []
+    token = uuid4().hex
+
+    class Resource(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("X-Replica-Key")))
+            key = self.path.rsplit("/", 1)[-1]
+            status = {"missing": 404, "unavailable": 503, "redirect": 302}.get(key, 200)
+            self.send_response(status)
+            if key == "redirect":
+                self.send_header("Location", "/should-never-be-followed")
+            self.end_headers()
+            self.wfile.write(
+                {
+                    "large": b" " * 262145,
+                    "invalid": b"[]",
+                    "current": b'{"tools":{}}',
+                }.get(key, b"{}")
+            )
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Resource) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv(
+            "RUNTIME_REPLICA_STORAGE_URL", f"http://127.0.0.1:{server.server_port}"
+        )
+        monkeypatch.setenv("RUNTIME_REPLICA_STORAGE_TOKEN", token)
+        try:
+            assert replica_storage.read("registry", "current") == {"tools": {}}
+            for key, expected in [
+                ("missing", FileNotFoundError),
+                ("unavailable", OSError),
+                ("redirect", OSError),
+                ("large", ValueError),
+                ("invalid", ValueError),
+            ]:
+                with pytest.raises(expected):
+                    replica_storage.read("registry", key)
+        finally:
+            server.shutdown()
+    assert len(seen) == 6 and all(
+        path.startswith(replica_storage.PREFIX) and value == token
+        for path, value in seen
+    )
+
+
+def test_existing_fixtures_are_read_from_the_requested_portfolio(monkeypatch, tmp_path):
+    from simple_agent.services.simulator_store import SimulatorStore, DEFAULT_FIXTURE
+
+    monkeypatch.setenv("SIMULATOR_ROOT", str(tmp_path))
+    SimulatorStore().save({**DEFAULT_FIXTURE, "customer_id": "DEFAULT"})
+    SimulatorStore.for_portfolio(7).save(
+        {**DEFAULT_FIXTURE, "customer_id": "SCOPE-SEVEN"}
+    )
+    assert replica_storage.source("fixture", "7")["customer_id"] == "SCOPE-SEVEN"
+    assert replica_storage.source("fixture", "default")["customer_id"] == "DEFAULT"
+    assert "eligibility" not in replica_storage.source("fixture", "7")
