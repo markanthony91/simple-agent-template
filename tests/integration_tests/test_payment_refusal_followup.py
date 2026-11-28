@@ -69,13 +69,18 @@ def test_refused_quote_only_reopens_for_a_specific_request(isolated, next_topic)
 
     # Exercise both the initial denial and a refusal after an attempted acceptance.
     if next_topic == "faq":
-        refused_acceptance = turn("Confirmo o acordo.")[-1]
+        messages = turn("Confirmo o acordo.")
+        refused_acceptance = messages[-1]
         assert refused_acceptance.additional_kwargs["payment_quote_refused"]
         assert model.calls == 1
     for content in [
         "E se eu prosseguir assim, dá para resolver?",
         [{"type": "text", "text": "Sim"}],
         "Quais as minhas opções?",
+        "E agora?",
+        "Pode prosseguir?",
+        "Dá para continuar assim?",
+        "Posso seguir com a proposta?",
     ]:
         previous_length = len(messages)
         messages = turn(content)
@@ -84,9 +89,7 @@ def test_refused_quote_only_reopens_for_a_specific_request(isolated, next_topic)
         assert reply.additional_kwargs.get("deterministic_reply") is True
         assert model.calls == 1
         assert not any(m.type == "tool" for m in messages[previous_length:])
-        assert not re.search(
-            r"\d|R\$|%|e-?mail|(?:duas|três|quatro) parcelas", reply.content, re.I
-        )
+        assert not re.search(r"\d|R\$|%|e-?mail|parcel", reply.content, re.I)
     state = SessionStore().read("refusal-journey")
     assert not any(state[k] for k in ("offers", "agreements", "payments", "deliveries"))
 

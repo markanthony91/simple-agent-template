@@ -93,20 +93,25 @@ def acceptance(text):
     )
 
 
+# A new subject, payment method or number must return to the normal conversation.
+_CONTINUATION_WORDS = frozenset(
+    """a agora ainda as assim com como da de desse dessa desses dessas do e ele ela
+    em entao essa esse essas esses esta este eu isso isto me minha minhas mesmo mesma
+    mesmos mesmas meu na nessa nesse nessas nesses no o os ou outra outras outro outros
+    para por pra qual quais que se sem so um uma voce
+    aceito acordo alternativa alternativas certo condicao condicoes confirmo continua
+    continuar continue consigo consegue dar dizendo entendi fazer fecha fechar fica forma
+    frente ha ir jeito negociacao ok opcao opcoes passo pode podemos poderia posso
+    precisa preciso propoe proposta prosseguir proximo proximos quero
+    resolvemos resolver resolvo segue seguimos seguir seria sim solucoes solucao sao tem
+    temos termos tudo vai vamos""".split()
+)
+
+
 def resumes_refusal(text: str) -> bool:
-    """Catch a request to proceed with the same rejected terms, not a new request."""
-    return bool(
-        re.fullmatch(
-            r"(?:(?:sim|ok|certo|pode ser|vamos|pode continuar|pode seguir)"
-            r"|(?:e )?(?:se eu |posso |podemos |quero |como )(?:prosseguir|continuar|seguir|resolver|fechar)"
-            r"(?: assim| agora| com isso| dessa forma| desse jeito| nessas condicoes)?"
-            r"(?:[, ]+(?:da (?:para|pra) resolver|o que acontece))?"
-            r"|(?:e )?(?:quais (?:sao )?(?:as )?(?:minhas )?(?:outras? )?(?:opcoes|alternativas)"
-            r"|qual (?:e )?a (?:alternativa|opcao)|qual (?:e )?o proximo passo|como (?:fica|podemos resolver)(?: agora)?))"
-            r"[.!?]*",
-            text,
-        )
-    )
+    """A short reply made only of references to the refused proposal adds no new terms."""
+    words = re.findall(r"[^\W_]+", text)
+    return bool(words) and _CONTINUATION_WORDS.issuperset(words)
 
 
 def confirmed_quote(messages, message_id, pending) -> bool:
