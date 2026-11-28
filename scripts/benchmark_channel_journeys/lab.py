@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from contextlib import ExitStack
 import subprocess
 import sys
 import time
@@ -150,6 +151,11 @@ def main():
     ap.add_argument("--spread", type=int, default=30)
     ap.add_argument("--model-seconds", type=float, default=1)
     ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument(
+        "--on-demand-runtime",
+        action="store_true",
+        help="Use the production burst supervisor, starting in standby",
+    )
     ap.add_argument("--channels", type=Path, required=True)
     ap.add_argument("--gateway", type=Path, required=True)
     ap.add_argument("--playground", type=Path, required=True)
@@ -157,16 +163,24 @@ def main():
     if (
         (args.output.exists() or Path(str(args.output) + ".partial").exists())
         or not 2 <= args.users <= 1000
-        or not 0 < args.spread <= 3600
+        or not 0 <= args.spread <= 3600
         or not 0 <= args.model_seconds <= 5
     ):
         ap.error("invalid dimensions or existing output")
     args.replicas, args.workers, args.replica_loss, args.fair_queue = 2, 4, False, True
-    with local_lab(args, JourneyModel) as (replica, provider, token, dsn, env):
+    with (
+        local_lab(args, JourneyModel) as (replica, provider, token, dsn, env),
+        ExitStack() as stack,
+    ):
         with patch.dict(os.environ, env, clear=True):
             seed()
-        origin = replica("owner")[0]
-        replica("extra")
+        if args.on_demand_runtime:
+            from scripts.benchmark_burst_ramp import start_on_demand
+
+            origin, _ = start_on_demand(stack, env)
+        else:
+            origin = replica("owner")[0]
+            replica("extra")
         routes = []
         threads = [str(uuid4()) for _ in range(args.users)]
         with httpx.Client(
@@ -235,6 +249,7 @@ def main():
             "gateway": str(args.gateway.resolve()),
             "playground": str(args.playground.resolve()),
             "runtime": origin,
+            "onDemandRuntime": args.on_demand_runtime,
             "key": token,
             "routes": routes,
             "threads": threads,
@@ -260,6 +275,12 @@ def main():
             report["stagger_seconds"] = args.spread
             report["model_calls"] = dict(provider.calls)
             with psycopg.connect(dsn) as db:
+                if args.on_demand_runtime:
+                    report["runtime_executor_counts"] = dict(
+                        db.execute(
+                            "SELECT executor_service,count(*) FROM langgraph.oss_runs GROUP BY executor_service"
+                        )
+                    )
                 report["runtime_states"] = dict(
                     db.execute(
                         "SELECT status,count(*) FROM langgraph.oss_runs GROUP BY status"

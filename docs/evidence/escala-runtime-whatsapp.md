@@ -4,6 +4,8 @@
 
 [Jornadas com navegador, recibos do Canais e Gateway](jornadas-canais-2026-11-28.md)
 
+[Rampa de capacidade e despertar automático da segunda instância](rampa-expansao-runtime-2026-11-28.md)
+
 ## Estado conferido em 28/11/2026 às 12h41 de Brasília
 
 | Componente do projeto agent-runtime-console | Configuração em uso no ambiente Railway production | Evidência |

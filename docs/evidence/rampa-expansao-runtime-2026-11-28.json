@@ -1,0 +1,1503 @@
+{
+  "ramp": {
+    "workers_per_service": 4,
+    "requests_spread_seconds": 20,
+    "model_seconds": 1,
+    "queue_crossing_to_first_wake_s": 2.721,
+    "first_wake_to_first_extra_claim_s": 3.039,
+    "supervisor_phases_seconds_after_first_wake": {
+      "starting": 0.851,
+      "active": 4.094
+    },
+    "phases_sample_period_s": 0.05,
+    "accepted_wakes": 7,
+    "stages": [
+      {
+        "requests": 40,
+        "requests_per_s": 2.0,
+        "executed_by": {
+          "owner": 40
+        },
+        "channels": {
+          "web": {
+            "turns": 19,
+            "valid_replies": 19,
+            "within_3s": 19,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.603,
+              "p95": 0.675,
+              "p99": 0.675,
+              "p100": 0.675
+            },
+            "queue_seconds": {
+              "p50": 0.032,
+              "p95": 0.09,
+              "p99": 0.09,
+              "p100": 0.09
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 9,
+              "scope-lab-B": 10
+            }
+          },
+          "whatsapp": {
+            "turns": 21,
+            "valid_replies": 21,
+            "within_3s": 21,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.297,
+              "p95": 1.306,
+              "p99": 1.32,
+              "p100": 1.32
+            },
+            "queue_seconds": {
+              "p50": 0.033,
+              "p95": 0.07,
+              "p99": 0.076,
+              "p100": 0.076
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 11,
+              "scope-lab-B": 10
+            }
+          }
+        },
+        "peak_running_sampled": 3,
+        "peak_queued_sampled": 1,
+        "queue_seconds": {
+          "p50": 0.032,
+          "p95": 0.07,
+          "p99": 0.09,
+          "p100": 0.09
+        },
+        "db_statuses": {
+          "succeeded": 40
+        }
+      },
+      {
+        "requests": 80,
+        "requests_per_s": 4.0,
+        "executed_by": {
+          "owner": 56,
+          "burst": 24
+        },
+        "channels": {
+          "web": {
+            "turns": 39,
+            "valid_replies": 39,
+            "within_3s": 39,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.693,
+              "p95": 1.433,
+              "p99": 2.419,
+              "p100": 2.419
+            },
+            "queue_seconds": {
+              "p50": 0.05,
+              "p95": 0.896,
+              "p99": 1.422,
+              "p100": 1.422
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 20,
+              "scope-lab-B": 19
+            }
+          },
+          "whatsapp": {
+            "turns": 41,
+            "valid_replies": 41,
+            "within_3s": 41,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.296,
+              "p95": 2.028,
+              "p99": 2.078,
+              "p100": 2.078
+            },
+            "queue_seconds": {
+              "p50": 0.043,
+              "p95": 0.63,
+              "p99": 0.752,
+              "p100": 0.752
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 20,
+              "scope-lab-B": 21
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 3,
+        "queue_seconds": {
+          "p50": 0.048,
+          "p95": 0.752,
+          "p99": 1.422,
+          "p100": 1.422
+        },
+        "db_statuses": {
+          "succeeded": 80
+        }
+      },
+      {
+        "requests": 120,
+        "requests_per_s": 6.0,
+        "executed_by": {
+          "burst": 60,
+          "owner": 60
+        },
+        "channels": {
+          "web": {
+            "turns": 59,
+            "valid_replies": 59,
+            "within_3s": 59,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.64,
+              "p95": 0.742,
+              "p99": 0.771,
+              "p100": 0.771
+            },
+            "queue_seconds": {
+              "p50": 0.027,
+              "p95": 0.052,
+              "p99": 0.061,
+              "p100": 0.061
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 30,
+              "scope-lab-B": 29
+            }
+          },
+          "whatsapp": {
+            "turns": 61,
+            "valid_replies": 61,
+            "within_3s": 61,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.291,
+              "p95": 1.388,
+              "p99": 1.563,
+              "p100": 1.563
+            },
+            "queue_seconds": {
+              "p50": 0.031,
+              "p95": 0.057,
+              "p99": 0.073,
+              "p100": 0.073
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 30,
+              "scope-lab-B": 31
+            }
+          }
+        },
+        "peak_running_sampled": 7,
+        "peak_queued_sampled": 1,
+        "queue_seconds": {
+          "p50": 0.029,
+          "p95": 0.054,
+          "p99": 0.067,
+          "p100": 0.073
+        },
+        "db_statuses": {
+          "succeeded": 120
+        }
+      },
+      {
+        "requests": 160,
+        "requests_per_s": 8.0,
+        "executed_by": {
+          "burst": 77,
+          "owner": 83
+        },
+        "channels": {
+          "web": {
+            "turns": 80,
+            "valid_replies": 80,
+            "within_3s": 41,
+            "within_3s_pct": 51.25,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.947,
+              "p95": 7.238,
+              "p99": 7.55,
+              "p100": 7.55
+            },
+            "queue_seconds": {
+              "p50": 2.222,
+              "p95": 6.505,
+              "p99": 6.694,
+              "p100": 6.694
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 40,
+              "scope-lab-B": 40
+            }
+          },
+          "whatsapp": {
+            "turns": 80,
+            "valid_replies": 80,
+            "within_3s": 39,
+            "within_3s_pct": 48.75,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 3.058,
+              "p95": 7.403,
+              "p99": 8.057,
+              "p100": 8.057
+            },
+            "queue_seconds": {
+              "p50": 1.688,
+              "p95": 5.716,
+              "p99": 6.759,
+              "p100": 6.759
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 40,
+              "scope-lab-B": 40
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 35,
+        "queue_seconds": {
+          "p50": 2.037,
+          "p95": 6.246,
+          "p99": 6.694,
+          "p100": 6.759
+        },
+        "db_statuses": {
+          "succeeded": 160
+        }
+      },
+      {
+        "requests": 200,
+        "requests_per_s": 10.0,
+        "executed_by": {
+          "burst": 93,
+          "owner": 107
+        },
+        "channels": {
+          "web": {
+            "turns": 100,
+            "valid_replies": 100,
+            "within_3s": 15,
+            "within_3s_pct": 15.0,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 14.745,
+              "p95": 19.664,
+              "p99": 20.336,
+              "p100": 20.368
+            },
+            "queue_seconds": {
+              "p50": 13.67,
+              "p95": 17.209,
+              "p99": 17.953,
+              "p100": 18.008
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 50,
+              "scope-lab-B": 50
+            }
+          },
+          "whatsapp": {
+            "turns": 100,
+            "valid_replies": 100,
+            "within_3s": 14,
+            "within_3s_pct": 14.0,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 14.797,
+              "p95": 19.848,
+              "p99": 20.227,
+              "p100": 20.589
+            },
+            "queue_seconds": {
+              "p50": 13.056,
+              "p95": 16.324,
+              "p99": 16.839,
+              "p100": 16.923
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 50,
+              "scope-lab-B": 50
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 92,
+        "queue_seconds": {
+          "p50": 13.47,
+          "p95": 16.863,
+          "p99": 17.534,
+          "p100": 18.008
+        },
+        "db_statuses": {
+          "succeeded": 200
+        }
+      }
+    ]
+  },
+  "midpoint": {
+    "workers_per_service": 4,
+    "requests_spread_seconds": 30.0,
+    "model_seconds": 1,
+    "queue_crossing_to_first_wake_s": 2.813,
+    "first_wake_to_first_extra_claim_s": 9.063,
+    "supervisor_phases_seconds_after_first_wake": {
+      "starting": 0.694,
+      "active": 9.644
+    },
+    "phases_sample_period_s": 0.05,
+    "accepted_wakes": 11,
+    "stages": [
+      {
+        "requests": 120,
+        "requests_per_s": 4.0,
+        "executed_by": {
+          "owner": 83,
+          "burst": 37
+        },
+        "first_claim_after_stage_first_enqueue_s": {
+          "owner": 0.037,
+          "burst": 13.201
+        },
+        "last_request_body_after_stage_start_s": 29.759,
+        "channels": {
+          "web": {
+            "turns": 59,
+            "valid_replies": 59,
+            "within_3s": 42,
+            "within_3s_pct": 71.19,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 1.745,
+              "p95": 4.855,
+              "p99": 5.614,
+              "p100": 5.614
+            },
+            "queue_seconds": {
+              "p50": 0.733,
+              "p95": 3.993,
+              "p99": 4.455,
+              "p100": 4.455
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 30,
+              "scope-lab-B": 29
+            }
+          },
+          "whatsapp": {
+            "turns": 61,
+            "valid_replies": 61,
+            "within_3s": 49,
+            "within_3s_pct": 80.33,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 1.854,
+              "p95": 4.053,
+              "p99": 5.065,
+              "p100": 5.065
+            },
+            "queue_seconds": {
+              "p50": 0.33,
+              "p95": 2.538,
+              "p99": 3.279,
+              "p100": 3.279
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 30,
+              "scope-lab-B": 31
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 15,
+        "queue_seconds": {
+          "p50": 0.525,
+          "p95": 3.279,
+          "p99": 4.351,
+          "p100": 4.455
+        },
+        "db_statuses": {
+          "succeeded": 120
+        }
+      },
+      {
+        "requests": 180,
+        "requests_per_s": 6.0,
+        "executed_by": {
+          "owner": 96,
+          "burst": 84
+        },
+        "first_claim_after_stage_first_enqueue_s": {
+          "owner": 0.193,
+          "burst": 0.017
+        },
+        "last_request_body_after_stage_start_s": 29.842,
+        "channels": {
+          "web": {
+            "turns": 89,
+            "valid_replies": 89,
+            "within_3s": 89,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.554,
+              "p95": 2.495,
+              "p99": 2.858,
+              "p100": 2.858
+            },
+            "queue_seconds": {
+              "p50": 0.76,
+              "p95": 1.723,
+              "p99": 2.049,
+              "p100": 2.049
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 45,
+              "scope-lab-B": 44
+            }
+          },
+          "whatsapp": {
+            "turns": 91,
+            "valid_replies": 91,
+            "within_3s": 72,
+            "within_3s_pct": 79.12,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.104,
+              "p95": 3.659,
+              "p99": 3.91,
+              "p100": 3.91
+            },
+            "queue_seconds": {
+              "p50": 0.459,
+              "p95": 2.12,
+              "p99": 2.36,
+              "p100": 2.36
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 45,
+              "scope-lab-B": 46
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 9,
+        "queue_seconds": {
+          "p50": 0.563,
+          "p95": 1.899,
+          "p99": 2.284,
+          "p100": 2.36
+        },
+        "db_statuses": {
+          "succeeded": 180
+        }
+      },
+      {
+        "requests": 210,
+        "requests_per_s": 7.0,
+        "executed_by": {
+          "owner": 110,
+          "burst": 100
+        },
+        "first_claim_after_stage_first_enqueue_s": {
+          "owner": 0.188,
+          "burst": 0.035
+        },
+        "last_request_body_after_stage_start_s": 29.867,
+        "channels": {
+          "web": {
+            "turns": 104,
+            "valid_replies": 104,
+            "within_3s": 104,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.904,
+              "p95": 1.741,
+              "p99": 2.016,
+              "p100": 2.107
+            },
+            "queue_seconds": {
+              "p50": 0.311,
+              "p95": 1.12,
+              "p99": 1.303,
+              "p100": 1.406
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 52,
+              "scope-lab-B": 52
+            }
+          },
+          "whatsapp": {
+            "turns": 106,
+            "valid_replies": 106,
+            "within_3s": 99,
+            "within_3s_pct": 93.4,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 1.802,
+              "p95": 3.073,
+              "p99": 3.131,
+              "p100": 3.133
+            },
+            "queue_seconds": {
+              "p50": 0.512,
+              "p95": 1.652,
+              "p99": 1.786,
+              "p100": 1.811
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 53,
+              "scope-lab-B": 53
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 9,
+        "queue_seconds": {
+          "p50": 0.403,
+          "p95": 1.353,
+          "p99": 1.78,
+          "p100": 1.811
+        },
+        "db_statuses": {
+          "succeeded": 210
+        }
+      },
+      {
+        "requests": 240,
+        "requests_per_s": 8.0,
+        "executed_by": {
+          "burst": 109,
+          "owner": 131
+        },
+        "first_claim_after_stage_first_enqueue_s": {
+          "burst": 0.534,
+          "owner": 0.046
+        },
+        "last_request_body_after_stage_start_s": 34.023,
+        "channels": {
+          "web": {
+            "turns": 119,
+            "valid_replies": 119,
+            "within_3s": 23,
+            "within_3s_pct": 19.33,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 10.914,
+              "p95": 27.622,
+              "p99": 28.383,
+              "p100": 29.041
+            },
+            "queue_seconds": {
+              "p50": 9.585,
+              "p95": 24.712,
+              "p99": 25.373,
+              "p100": 25.541
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 59,
+              "scope-lab-B": 60
+            }
+          },
+          "whatsapp": {
+            "turns": 121,
+            "valid_replies": 121,
+            "within_3s": 25,
+            "within_3s_pct": 20.66,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 10.714,
+              "p95": 27.231,
+              "p99": 28.415,
+              "p100": 28.697
+            },
+            "queue_seconds": {
+              "p50": 8.011,
+              "p95": 23.445,
+              "p99": 24.142,
+              "p100": 24.452
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 61,
+              "scope-lab-B": 60
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 92,
+        "queue_seconds": {
+          "p50": 8.602,
+          "p95": 24.001,
+          "p99": 25.36,
+          "p100": 25.541
+        },
+        "db_statuses": {
+          "succeeded": 240
+        }
+      }
+    ]
+  },
+  "simult": {
+    "workers_per_service": 4,
+    "requests_spread_seconds": 0.0,
+    "model_seconds": 1,
+    "queue_crossing_to_first_wake_s": 0.762,
+    "first_wake_to_first_extra_claim_s": 3.989,
+    "supervisor_phases_seconds_after_first_wake": {
+      "starting": 1.032,
+      "active": 4.186
+    },
+    "phases_sample_period_s": 0.05,
+    "accepted_wakes": 3,
+    "stages": [
+      {
+        "requests": 4,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 4
+        },
+        "channels": {
+          "web": {
+            "turns": 1,
+            "valid_replies": 1,
+            "within_3s": 1,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.812,
+              "p95": 0.812,
+              "p99": 0.812,
+              "p100": 0.812
+            },
+            "queue_seconds": {
+              "p50": 0.066,
+              "p95": 0.066,
+              "p99": 0.066,
+              "p100": 0.066
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 1
+            }
+          },
+          "whatsapp": {
+            "turns": 3,
+            "valid_replies": 3,
+            "within_3s": 3,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.596,
+              "p95": 1.61,
+              "p99": 1.61,
+              "p100": 1.61
+            },
+            "queue_seconds": {
+              "p50": 0.095,
+              "p95": 0.142,
+              "p99": 0.142,
+              "p100": 0.142
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 1,
+              "scope-lab-B": 2
+            }
+          }
+        },
+        "peak_running_sampled": 4,
+        "peak_queued_sampled": 0,
+        "queue_seconds": {
+          "p50": 0.071,
+          "p95": 0.142,
+          "p99": 0.142,
+          "p100": 0.142
+        },
+        "db_statuses": {
+          "succeeded": 4
+        }
+      },
+      {
+        "requests": 8,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 8
+        },
+        "channels": {
+          "web": {
+            "turns": 3,
+            "valid_replies": 3,
+            "within_3s": 3,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.901,
+              "p95": 2.052,
+              "p99": 2.052,
+              "p100": 2.052
+            },
+            "queue_seconds": {
+              "p50": 0.134,
+              "p95": 1.342,
+              "p99": 1.342,
+              "p100": 1.342
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 1,
+              "scope-lab-B": 2
+            }
+          },
+          "whatsapp": {
+            "turns": 5,
+            "valid_replies": 5,
+            "within_3s": 5,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 2.906,
+              "p95": 2.921,
+              "p99": 2.921,
+              "p100": 2.921
+            },
+            "queue_seconds": {
+              "p50": 1.507,
+              "p95": 1.522,
+              "p99": 1.522,
+              "p100": 1.522
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3,
+              "scope-lab-B": 2
+            }
+          }
+        },
+        "peak_running_sampled": 4,
+        "peak_queued_sampled": 4,
+        "queue_seconds": {
+          "p50": 0.192,
+          "p95": 1.522,
+          "p99": 1.522,
+          "p100": 1.522
+        },
+        "db_statuses": {
+          "succeeded": 8
+        }
+      },
+      {
+        "requests": 12,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 8,
+          "burst": 4
+        },
+        "channels": {
+          "web": {
+            "turns": 5,
+            "valid_replies": 5,
+            "within_3s": 4,
+            "within_3s_pct": 80.0,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 1.817,
+              "p95": 3.031,
+              "p99": 3.031,
+              "p100": 3.031
+            },
+            "queue_seconds": {
+              "p50": 1.184,
+              "p95": 2.08,
+              "p99": 2.08,
+              "p100": 2.08
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3,
+              "scope-lab-B": 2
+            }
+          },
+          "whatsapp": {
+            "turns": 7,
+            "valid_replies": 7,
+            "within_3s": 4,
+            "within_3s_pct": 57.14,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.653,
+              "p95": 3.913,
+              "p99": 3.913,
+              "p100": 3.913
+            },
+            "queue_seconds": {
+              "p50": 1.396,
+              "p95": 2.173,
+              "p99": 2.173,
+              "p100": 2.173
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3,
+              "scope-lab-B": 4
+            }
+          }
+        },
+        "peak_running_sampled": 4,
+        "peak_queued_sampled": 8,
+        "queue_seconds": {
+          "p50": 1.344,
+          "p95": 2.173,
+          "p99": 2.173,
+          "p100": 2.173
+        },
+        "db_statuses": {
+          "succeeded": 12
+        }
+      },
+      {
+        "requests": 16,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 8,
+          "burst": 8
+        },
+        "channels": {
+          "web": {
+            "turns": 7,
+            "valid_replies": 7,
+            "within_3s": 7,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.106,
+              "p95": 2.403,
+              "p99": 2.403,
+              "p100": 2.403
+            },
+            "queue_seconds": {
+              "p50": 0.134,
+              "p95": 1.571,
+              "p99": 1.571,
+              "p100": 1.571
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3,
+              "scope-lab-B": 4
+            }
+          },
+          "whatsapp": {
+            "turns": 9,
+            "valid_replies": 9,
+            "within_3s": 6,
+            "within_3s_pct": 66.67,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.664,
+              "p95": 3.193,
+              "p99": 3.193,
+              "p100": 3.193
+            },
+            "queue_seconds": {
+              "p50": 1.297,
+              "p95": 1.728,
+              "p99": 1.728,
+              "p100": 1.728
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 5,
+              "scope-lab-B": 4
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 8,
+        "queue_seconds": {
+          "p50": 0.235,
+          "p95": 1.728,
+          "p99": 1.728,
+          "p100": 1.728
+        },
+        "db_statuses": {
+          "succeeded": 16
+        }
+      },
+      {
+        "requests": 20,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 12,
+          "burst": 8
+        },
+        "channels": {
+          "web": {
+            "turns": 9,
+            "valid_replies": 9,
+            "within_3s": 8,
+            "within_3s_pct": 88.89,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.025,
+              "p95": 3.171,
+              "p99": 3.171,
+              "p100": 3.171
+            },
+            "queue_seconds": {
+              "p50": 1.265,
+              "p95": 2.43,
+              "p99": 2.43,
+              "p100": 2.43
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 5,
+              "scope-lab-B": 4
+            }
+          },
+          "whatsapp": {
+            "turns": 11,
+            "valid_replies": 11,
+            "within_3s": 6,
+            "within_3s_pct": 54.55,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.652,
+              "p95": 3.954,
+              "p99": 3.954,
+              "p100": 3.954
+            },
+            "queue_seconds": {
+              "p50": 1.393,
+              "p95": 2.602,
+              "p99": 2.602,
+              "p100": 2.602
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 5,
+              "scope-lab-B": 6
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 12,
+        "queue_seconds": {
+          "p50": 1.309,
+          "p95": 2.542,
+          "p99": 2.602,
+          "p100": 2.602
+        },
+        "db_statuses": {
+          "succeeded": 20
+        }
+      },
+      {
+        "requests": 24,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 12,
+          "burst": 12
+        },
+        "channels": {
+          "web": {
+            "turns": 11,
+            "valid_replies": 11,
+            "within_3s": 8,
+            "within_3s_pct": 72.73,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.043,
+              "p95": 3.823,
+              "p99": 3.823,
+              "p100": 3.823
+            },
+            "queue_seconds": {
+              "p50": 1.336,
+              "p95": 2.839,
+              "p99": 2.839,
+              "p100": 2.839
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 5,
+              "scope-lab-B": 6
+            }
+          },
+          "whatsapp": {
+            "turns": 13,
+            "valid_replies": 13,
+            "within_3s": 7,
+            "within_3s_pct": 53.85,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.963,
+              "p95": 4.754,
+              "p99": 4.754,
+              "p100": 4.754
+            },
+            "queue_seconds": {
+              "p50": 1.625,
+              "p95": 3.061,
+              "p99": 3.061,
+              "p100": 3.061
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 7,
+              "scope-lab-B": 6
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 16,
+        "queue_seconds": {
+          "p50": 1.417,
+          "p95": 3.018,
+          "p99": 3.061,
+          "p100": 3.061
+        },
+        "db_statuses": {
+          "succeeded": 24
+        }
+      },
+      {
+        "requests": 32,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 17,
+          "burst": 15
+        },
+        "channels": {
+          "web": {
+            "turns": 15,
+            "valid_replies": 15,
+            "within_3s": 6,
+            "within_3s_pct": 40.0,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 3.353,
+              "p95": 5.912,
+              "p99": 5.912,
+              "p100": 5.912
+            },
+            "queue_seconds": {
+              "p50": 2.087,
+              "p95": 4.339,
+              "p99": 4.339,
+              "p100": 4.339
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 7,
+              "scope-lab-B": 8
+            }
+          },
+          "whatsapp": {
+            "turns": 17,
+            "valid_replies": 17,
+            "within_3s": 4,
+            "within_3s_pct": 23.53,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 4.727,
+              "p95": 7.201,
+              "p99": 7.201,
+              "p100": 7.201
+            },
+            "queue_seconds": {
+              "p50": 3.251,
+              "p95": 4.892,
+              "p99": 4.892,
+              "p100": 4.892
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 9,
+              "scope-lab-B": 8
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 24,
+        "queue_seconds": {
+          "p50": 2.33,
+          "p95": 4.835,
+          "p99": 4.892,
+          "p100": 4.892
+        },
+        "db_statuses": {
+          "succeeded": 32
+        }
+      },
+      {
+        "requests": 48,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 26,
+          "burst": 22
+        },
+        "channels": {
+          "web": {
+            "turns": 23,
+            "valid_replies": 23,
+            "within_3s": 7,
+            "within_3s_pct": 30.43,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 4.507,
+              "p95": 8.083,
+              "p99": 8.123,
+              "p100": 8.123
+            },
+            "queue_seconds": {
+              "p50": 3.435,
+              "p95": 6.375,
+              "p99": 6.568,
+              "p100": 6.568
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 11,
+              "scope-lab-B": 12
+            }
+          },
+          "whatsapp": {
+            "turns": 25,
+            "valid_replies": 25,
+            "within_3s": 4,
+            "within_3s_pct": 16.0,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 6.057,
+              "p95": 9.54,
+              "p99": 9.566,
+              "p100": 9.566
+            },
+            "queue_seconds": {
+              "p50": 4.395,
+              "p95": 7.217,
+              "p99": 7.339,
+              "p100": 7.339
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 13,
+              "scope-lab-B": 12
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 40,
+        "queue_seconds": {
+          "p50": 3.912,
+          "p95": 6.955,
+          "p99": 7.339,
+          "p100": 7.339
+        },
+        "db_statuses": {
+          "succeeded": 48
+        }
+      }
+    ]
+  },
+  "simult-confirm": {
+    "workers_per_service": 4,
+    "requests_spread_seconds": 0.0,
+    "model_seconds": 1,
+    "queue_crossing_to_first_wake_s": 0.271,
+    "first_wake_to_first_extra_claim_s": 3.902,
+    "supervisor_phases_seconds_after_first_wake": {
+      "starting": 0.954,
+      "active": 4.209
+    },
+    "phases_sample_period_s": 0.05,
+    "accepted_wakes": 1,
+    "stages": [
+      {
+        "requests": 8,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 8
+        },
+        "first_claim_after_stage_first_enqueue_s": {
+          "owner": 0.098
+        },
+        "last_request_body_after_stage_start_s": 0.014,
+        "channels": {
+          "web": {
+            "turns": 3,
+            "valid_replies": 3,
+            "within_3s": 3,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.909,
+              "p95": 2.148,
+              "p99": 2.148,
+              "p100": 2.148
+            },
+            "queue_seconds": {
+              "p50": 0.122,
+              "p95": 1.443,
+              "p99": 1.443,
+              "p100": 1.443
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 1,
+              "scope-lab-B": 2
+            }
+          },
+          "whatsapp": {
+            "turns": 5,
+            "valid_replies": 5,
+            "within_3s": 5,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 2.978,
+              "p95": 2.978,
+              "p99": 2.978,
+              "p100": 2.978
+            },
+            "queue_seconds": {
+              "p50": 1.474,
+              "p95": 1.519,
+              "p99": 1.519,
+              "p100": 1.519
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3,
+              "scope-lab-B": 2
+            }
+          }
+        },
+        "peak_running_sampled": 4,
+        "peak_queued_sampled": 4,
+        "queue_seconds": {
+          "p50": 0.122,
+          "p95": 1.519,
+          "p99": 1.519,
+          "p100": 1.519
+        },
+        "db_statuses": {
+          "succeeded": 8
+        }
+      },
+      {
+        "requests": 12,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 8,
+          "burst": 4
+        },
+        "first_claim_after_stage_first_enqueue_s": {
+          "owner": 0.09,
+          "burst": 1.482
+        },
+        "last_request_body_after_stage_start_s": 0.017,
+        "channels": {
+          "web": {
+            "turns": 5,
+            "valid_replies": 5,
+            "within_3s": 5,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.802,
+              "p95": 2.656,
+              "p99": 2.656,
+              "p100": 2.656
+            },
+            "queue_seconds": {
+              "p50": 1.153,
+              "p95": 1.406,
+              "p99": 1.406,
+              "p100": 1.406
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3,
+              "scope-lab-B": 2
+            }
+          },
+          "whatsapp": {
+            "turns": 7,
+            "valid_replies": 7,
+            "within_3s": 4,
+            "within_3s_pct": 57.14,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.92,
+              "p95": 3.428,
+              "p99": 3.428,
+              "p100": 3.428
+            },
+            "queue_seconds": {
+              "p50": 1.457,
+              "p95": 1.521,
+              "p99": 1.521,
+              "p100": 1.521
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3,
+              "scope-lab-B": 4
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 8,
+        "queue_seconds": {
+          "p50": 1.399,
+          "p95": 1.521,
+          "p99": 1.521,
+          "p100": 1.521
+        },
+        "db_statuses": {
+          "succeeded": 12
+        }
+      },
+      {
+        "requests": 16,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 8,
+          "burst": 8
+        },
+        "first_claim_after_stage_first_enqueue_s": {
+          "owner": 0.106,
+          "burst": 0.313
+        },
+        "last_request_body_after_stage_start_s": 0.032,
+        "channels": {
+          "web": {
+            "turns": 7,
+            "valid_replies": 7,
+            "within_3s": 7,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.12,
+              "p95": 2.343,
+              "p99": 2.343,
+              "p100": 2.343
+            },
+            "queue_seconds": {
+              "p50": 0.156,
+              "p95": 1.439,
+              "p99": 1.439,
+              "p100": 1.439
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3,
+              "scope-lab-B": 4
+            }
+          },
+          "whatsapp": {
+            "turns": 9,
+            "valid_replies": 9,
+            "within_3s": 6,
+            "within_3s_pct": 66.67,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.942,
+              "p95": 3.202,
+              "p99": 3.202,
+              "p100": 3.202
+            },
+            "queue_seconds": {
+              "p50": 1.416,
+              "p95": 1.672,
+              "p99": 1.672,
+              "p100": 1.672
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 5,
+              "scope-lab-B": 4
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 8,
+        "queue_seconds": {
+          "p50": 0.312,
+          "p95": 1.672,
+          "p99": 1.672,
+          "p100": 1.672
+        },
+        "db_statuses": {
+          "succeeded": 16
+        }
+      },
+      {
+        "requests": 20,
+        "requests_per_s": null,
+        "executed_by": {
+          "owner": 12,
+          "burst": 8
+        },
+        "first_claim_after_stage_first_enqueue_s": {
+          "owner": 0.107,
+          "burst": 0.185
+        },
+        "last_request_body_after_stage_start_s": 0.031,
+        "channels": {
+          "web": {
+            "turns": 9,
+            "valid_replies": 9,
+            "within_3s": 9,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.854,
+              "p95": 2.946,
+              "p99": 2.946,
+              "p100": 2.946
+            },
+            "queue_seconds": {
+              "p50": 1.132,
+              "p95": 2.238,
+              "p99": 2.238,
+              "p100": 2.238
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 5,
+              "scope-lab-B": 4
+            }
+          },
+          "whatsapp": {
+            "turns": 11,
+            "valid_replies": 11,
+            "within_3s": 8,
+            "within_3s_pct": 72.73,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.707,
+              "p95": 3.969,
+              "p99": 3.969,
+              "p100": 3.969
+            },
+            "queue_seconds": {
+              "p50": 1.317,
+              "p95": 2.475,
+              "p99": 2.475,
+              "p100": 2.475
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 5,
+              "scope-lab-B": 6
+            }
+          }
+        },
+        "peak_running_sampled": 8,
+        "peak_queued_sampled": 12,
+        "queue_seconds": {
+          "p50": 1.226,
+          "p95": 2.47,
+          "p99": 2.475,
+          "p100": 2.475
+        },
+        "db_statuses": {
+          "succeeded": 20
+        }
+      }
+    ]
+  }
+}
