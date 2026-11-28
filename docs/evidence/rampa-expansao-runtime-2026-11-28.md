@@ -8,7 +8,7 @@ A fila PostgreSQL do Runtime é compartilhada entre carteiras. A origem consulta
 
 A rampa direta usa uma chamada sintética ao modelo de 1 s por turno, duas carteiras, metade aproximada da amostra em chat SSE e metade no endpoint de resposta completa utilizado pelo WhatsApp. Cada resposta e seu conteúdo final são conferidos no banco. As porcentagens consideram os turnos válidos dentro de 3 s entre todos os turnos previstos no patamar. Para o chat o primeiro texto chega aproximadamente na metade da inferência do modelo simulado. O teste do endpoint de resposta completa termina quando o Runtime devolve o resultado. O relógio do teste é monotônico. As transições de entrada e tomada do trabalho usam eventos de commit PostgreSQL.
 
-Cada rodada abaixo começou com o supervisor em espera. Dentro de uma rodada, os patamares foram realizados em sequência, com novas conversas. O trabalho já terminou antes do patamar seguinte, e uma concessão de capacidade ainda vigente pode continuar durante o próximo patamar. As execuções compartilham os recursos físicos com outros processos na máquina. A capacidade medida depende da duração do patamar, do estado inicial e da duração do modelo.
+Cada rodada abaixo começou com o supervisor em espera. Dentro de uma rodada, os patamares foram realizados em sequência, com novas conversas. O trabalho já terminou antes do patamar seguinte, e uma concessão de capacidade ainda vigente pode continuar durante o próximo patamar. O laboratório dispõe de 12 CPUs lógicas no WSL2 (Intel Core 7 150U, 7,75 GiB de memória disponibilizada ao Linux), Python 3.12.3, PostgreSQL 17.10 e Redis 8.6.3. As execuções compartilham o host com outros processos. A capacidade medida depende da duração do patamar, do estado inicial e da duração do modelo.
 
 As quatro rodadas diretas realizaram 1570 turnos. Todos devolveram a resposta esperada para sua carteira e sessão, tiveram exatamente uma chamada ao provedor e terminaram com sucesso no banco. [Dados agregados por rodada](rampa-expansao-runtime-2026-11-28.json)
 
@@ -62,6 +62,23 @@ A repetição independente de 8/12/16/20 confirmou o resultado na fronteira de 8
 
 O tempo de expansão variou mesmo com a aplicação do supervisor já disponível. Os 350 ms da configuração são o limiar de idade da fila verificado na amostragem de um segundo. A primeira observação no laboratório pode ocorrer durante um pico transitório que já passou no ciclo do monitor. A solicitação HTTP aceita, a declaração de prontidão do supervisor e o primeiro turno efetivamente assumido são eventos distintos. Para campanha agendada, a origem dispõe de aquecimento antecipado do serviço privado.
 
+## Jornadas completas com o Gateway e o navegador
+
+Depois de concluir o [ensaio misto de uma hora](jornadas-canais-2026-11-28.md), repetimos a carga com os inícios das jornadas liberados juntos, cada onda em um banco novo e com o serviço adicional em espera. Foram quatro ondas, de 2, 4, 8 e 16 conversas. Todas as 120 respostas foram confirmadas, os 100 recibos simulados foram registrados e reconciliados e os cinco resumos PIX do navegador foram conferidos após recarregar a página. Houve 30 acordos simulados em 30 sessões distintas. O Gateway usou quatro vagas em todas as ondas.
+
+| Jornadas iniciadas juntas | Chat até 3 s | WhatsApp simulado até 3 s | Pico pendente Gateway | Pico em fila Runtime | Primeira espera de 350 ms (Gateway / Runtime) |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 4/4 | 4/4 | 1 | 1 | nenhuma amostra / nenhuma amostra |
+| 4 | 4/4 | 4/12 | 3 | 3 | nenhuma amostra / nenhuma amostra |
+| 8 | 4/4 | 5/28 | 3 | 2 | 538 ms / 2743 ms |
+| 16 | 7/8 | 4/56 | 10 | 2 | 612 ms / 3133 ms |
+
+O controle de duas conversas cumpriu a meta nos dois canais. Com quatro, o chat atendeu 4/4 turnos no prazo e o WhatsApp 4/12. Nesse patamar, o p95 dos turnos WhatsApp com ferramentas ficou entre 3,065 e 3,159 s. A instrumentação, em amostras de aproximadamente 100 ms, não encontrou espera elegível de 350 ms em nenhuma fila. Com oito e 16 conversas, a primeira fila a ultrapassar esse limiar foi a do Gateway. No grupo de 16, seu pico foi de dez mensagens pendentes, contra duas em fila no Runtime, e os quatro executores adicionais participaram de 19 execuções. As 16 entradas geraram 56 turnos no WhatsApp e o p95 do primeiro conteúdo entregue nesse transporte sintético foi de 11,226 s.
+
+Esses grupos pequenos sugerem testar o Gateway com quatro e oito vagas em rajadas equivalentes, anotando também a espera do Runtime e o tempo do modelo. O resultado em quatro conversas justifica medir o custo fixo dos turnos que usam ferramentas antes de atribuir toda a latência à concorrência. O transporte Meta e a LLM são sintéticos. A amostra de duas conversas comprova um caso nessa máquina e com esse perfil de tráfego.
+
+A compilação do Playground foi `AjVpjH92tclqotonlZxRf`. Os arquivos de Runtime foram conferidos pelos mesmos SHA-256 da rodada de uma hora. O arquivo `oss_runtime.py` tinha prefixo `db8a541a` e `checkpoint_order.py`, `545261d0`. Na versão integrada ao Git, há também a verificação da coluna de compatibilidade no início do serviço e uma diferença de formatação. As microrrajadas começaram após o término da medição da hora.
+
 ## Reprodução local
 
 Execute com PostgreSQL 17 e Redis disponíveis no PATH, a partir da raiz do Runtime com seu ambiente Python ativo. A porta de loopback 20992 é reservada pelo próprio supervisor enquanto seu processo de execução está ativo. Cada invocação cria banco, fila, chaves efêmeras e dados sintéticos. O caminho de saída deve ser novo.
@@ -70,4 +87,15 @@ Execute com PostgreSQL 17 e Redis disponíveis no PATH, a partir da raiz do Runt
 PYTHONPATH=src:. python -m scripts.benchmark_burst_ramp --output /tmp/rampa-20s.json
 PYTHONPATH=src:. python -m scripts.benchmark_burst_ramp --users 120 180 210 240 --spread 30 --output /tmp/rampa-30s.json
 PYTHONPATH=src:. python -m scripts.benchmark_burst_ramp --users 4 8 12 16 20 24 32 48 --spread 0 --output /tmp/rampa-simultanea.json
+```
+
+Para reproduzir as quatro ondas integradas, informar os diretórios dos demais serviços com suas dependências e a compilação do Playground que será observada. Cada comando usa banco e fila independentes. O código de saída 2 registra um ensaio íntegro com pelo menos um canal fora da meta.
+
+```sh
+for n in 2 4 8 16; do
+  PYTHONPATH=src:. python -m scripts.benchmark_channel_journeys.lab \
+    --gateway ../zerai-conversation-gateway --channels ../zerai-channel-console \
+    --playground ../zerai-portfolio-playground --on-demand-runtime \
+    --users "$n" --spread 0 --model-seconds 1 --output "/tmp/onda-$n.json"
+done
 ```

@@ -1499,5 +1499,493 @@
         }
       }
     ]
-  }
+  },
+  "integrated_standby_waves": [
+    {
+      "conversations": 2,
+      "channels": {
+        "web": {
+          "planned": 4,
+          "started": 4,
+          "missing": 0,
+          "timely_percentage": 100,
+          "meets_3s": true,
+          "answered": 4,
+          "within_3s": 4,
+          "p95_ms": 2255,
+          "windows": [
+            {
+              "window": 0,
+              "answered": 4,
+              "within_3s": 4,
+              "p95_ms": 2255
+            }
+          ],
+          "by_turn": [
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 1200
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2154
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2169
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2255
+            }
+          ]
+        },
+        "whatsapp": {
+          "planned": 4,
+          "started": 4,
+          "missing": 0,
+          "timely_percentage": 100,
+          "meets_3s": true,
+          "answered": 4,
+          "within_3s": 4,
+          "p95_ms": 2797,
+          "windows": [
+            {
+              "window": 0,
+              "answered": 4,
+              "within_3s": 4,
+              "p95_ms": 2797
+            }
+          ],
+          "by_turn": [
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 1869
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2781
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2771
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2797
+            }
+          ]
+        }
+      },
+      "peaks": {
+        "gateway_pending": 1,
+        "runtime_queued": 1,
+        "runtime_running": 2,
+        "connections": 15
+      },
+      "receipts": {
+        "expected": 4,
+        "recorded": 4,
+        "matched": 4,
+        "unmatched": 0
+      },
+      "runtime_executor_counts": {
+        "owner": 12
+      },
+      "first_observed_350ms_wait_after_start_ms": {
+        "gateway": null,
+        "runtime": null
+      },
+      "runtime_states": {
+        "succeeded": 12
+      },
+      "gateway_states": [
+        {
+          "status": "accepted",
+          "count": 4
+        }
+      ],
+      "simulated_agreements": 2,
+      "sessions_with_agreement": 2,
+      "elapsed_seconds": 37.523517629000004,
+      "web_pix_visible_after_reload": 1,
+      "web_backend_observation": {
+        "summary_requests_succeeded": 1,
+        "results_with_summary": 1
+      }
+    },
+    {
+      "conversations": 4,
+      "channels": {
+        "web": {
+          "planned": 4,
+          "started": 4,
+          "missing": 0,
+          "timely_percentage": 100,
+          "meets_3s": true,
+          "answered": 4,
+          "within_3s": 4,
+          "p95_ms": 2427,
+          "windows": [
+            {
+              "window": 0,
+              "answered": 4,
+              "within_3s": 4,
+              "p95_ms": 2427
+            }
+          ],
+          "by_turn": [
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 1300
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2251
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2427
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2193
+            }
+          ]
+        },
+        "whatsapp": {
+          "planned": 12,
+          "started": 12,
+          "missing": 0,
+          "timely_percentage": 33.333333333333336,
+          "meets_3s": false,
+          "answered": 12,
+          "within_3s": 4,
+          "p95_ms": 3159,
+          "windows": [
+            {
+              "window": 0,
+              "answered": 12,
+              "within_3s": 4,
+              "p95_ms": 3159
+            }
+          ],
+          "by_turn": [
+            {
+              "answered": 3,
+              "within_3s": 3,
+              "p95_ms": 1916
+            },
+            {
+              "answered": 3,
+              "within_3s": 0,
+              "p95_ms": 3114
+            },
+            {
+              "answered": 3,
+              "within_3s": 0,
+              "p95_ms": 3159
+            },
+            {
+              "answered": 3,
+              "within_3s": 1,
+              "p95_ms": 3065
+            }
+          ]
+        }
+      },
+      "peaks": {
+        "gateway_pending": 3,
+        "runtime_queued": 3,
+        "runtime_running": 4,
+        "connections": 17
+      },
+      "receipts": {
+        "expected": 12,
+        "recorded": 12,
+        "matched": 12,
+        "unmatched": 0
+      },
+      "runtime_executor_counts": {
+        "owner": 28
+      },
+      "first_observed_350ms_wait_after_start_ms": {
+        "gateway": null,
+        "runtime": null
+      },
+      "runtime_states": {
+        "succeeded": 28
+      },
+      "gateway_states": [
+        {
+          "status": "accepted",
+          "count": 12
+        }
+      ],
+      "simulated_agreements": 4,
+      "sessions_with_agreement": 4,
+      "elapsed_seconds": 12.489895075,
+      "web_pix_visible_after_reload": 1,
+      "web_backend_observation": {
+        "summary_requests_succeeded": 1,
+        "results_with_summary": 1
+      }
+    },
+    {
+      "conversations": 8,
+      "channels": {
+        "web": {
+          "planned": 4,
+          "started": 4,
+          "missing": 0,
+          "timely_percentage": 100,
+          "meets_3s": true,
+          "answered": 4,
+          "within_3s": 4,
+          "p95_ms": 2600,
+          "windows": [
+            {
+              "window": 0,
+              "answered": 4,
+              "within_3s": 4,
+              "p95_ms": 2600
+            }
+          ],
+          "by_turn": [
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 1526
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2600
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2577
+            },
+            {
+              "answered": 1,
+              "within_3s": 1,
+              "p95_ms": 2404
+            }
+          ]
+        },
+        "whatsapp": {
+          "planned": 28,
+          "started": 28,
+          "missing": 0,
+          "timely_percentage": 17.857142857142858,
+          "meets_3s": false,
+          "answered": 28,
+          "within_3s": 5,
+          "p95_ms": 5650,
+          "windows": [
+            {
+              "window": 0,
+              "answered": 28,
+              "within_3s": 5,
+              "p95_ms": 5650
+            }
+          ],
+          "by_turn": [
+            {
+              "answered": 7,
+              "within_3s": 4,
+              "p95_ms": 4233
+            },
+            {
+              "answered": 7,
+              "within_3s": 1,
+              "p95_ms": 5621
+            },
+            {
+              "answered": 7,
+              "within_3s": 0,
+              "p95_ms": 5772
+            },
+            {
+              "answered": 7,
+              "within_3s": 0,
+              "p95_ms": 5578
+            }
+          ]
+        }
+      },
+      "peaks": {
+        "gateway_pending": 3,
+        "runtime_queued": 2,
+        "runtime_running": 4,
+        "connections": 23
+      },
+      "receipts": {
+        "expected": 28,
+        "recorded": 28,
+        "matched": 28,
+        "unmatched": 0
+      },
+      "runtime_executor_counts": {
+        "owner": 53,
+        "burst": 7
+      },
+      "first_observed_350ms_wait_after_start_ms": {
+        "gateway": 538,
+        "runtime": 2743
+      },
+      "runtime_states": {
+        "succeeded": 60
+      },
+      "gateway_states": [
+        {
+          "status": "accepted",
+          "count": 28
+        }
+      ],
+      "simulated_agreements": 8,
+      "sessions_with_agreement": 8,
+      "elapsed_seconds": 43.36216004,
+      "web_pix_visible_after_reload": 1,
+      "web_backend_observation": {
+        "summary_requests_succeeded": 1,
+        "results_with_summary": 1
+      }
+    },
+    {
+      "conversations": 16,
+      "channels": {
+        "web": {
+          "planned": 8,
+          "started": 8,
+          "missing": 0,
+          "timely_percentage": 87.5,
+          "meets_3s": false,
+          "answered": 8,
+          "within_3s": 7,
+          "p95_ms": 3733,
+          "windows": [
+            {
+              "window": 0,
+              "answered": 8,
+              "within_3s": 7,
+              "p95_ms": 3733
+            }
+          ],
+          "by_turn": [
+            {
+              "answered": 2,
+              "within_3s": 2,
+              "p95_ms": 1440
+            },
+            {
+              "answered": 2,
+              "within_3s": 2,
+              "p95_ms": 2412
+            },
+            {
+              "answered": 2,
+              "within_3s": 2,
+              "p95_ms": 2428
+            },
+            {
+              "answered": 2,
+              "within_3s": 1,
+              "p95_ms": 3733
+            }
+          ]
+        },
+        "whatsapp": {
+          "planned": 56,
+          "started": 56,
+          "missing": 0,
+          "timely_percentage": 7.142857142857143,
+          "meets_3s": false,
+          "answered": 56,
+          "within_3s": 4,
+          "p95_ms": 11226,
+          "windows": [
+            {
+              "window": 0,
+              "answered": 56,
+              "within_3s": 4,
+              "p95_ms": 11226
+            }
+          ],
+          "by_turn": [
+            {
+              "answered": 14,
+              "within_3s": 4,
+              "p95_ms": 9096
+            },
+            {
+              "answered": 14,
+              "within_3s": 0,
+              "p95_ms": 11378
+            },
+            {
+              "answered": 14,
+              "within_3s": 0,
+              "p95_ms": 10868
+            },
+            {
+              "answered": 14,
+              "within_3s": 0,
+              "p95_ms": 11226
+            }
+          ]
+        }
+      },
+      "peaks": {
+        "gateway_pending": 10,
+        "runtime_queued": 2,
+        "runtime_running": 5,
+        "connections": 23
+      },
+      "receipts": {
+        "expected": 56,
+        "recorded": 56,
+        "matched": 56,
+        "unmatched": 0
+      },
+      "runtime_executor_counts": {
+        "burst": 19,
+        "owner": 101
+      },
+      "first_observed_350ms_wait_after_start_ms": {
+        "gateway": 612,
+        "runtime": 3133
+      },
+      "runtime_states": {
+        "succeeded": 120
+      },
+      "gateway_states": [
+        {
+          "status": "accepted",
+          "count": 56
+        }
+      ],
+      "simulated_agreements": 16,
+      "sessions_with_agreement": 16,
+      "elapsed_seconds": 60.40400204899999,
+      "web_pix_visible_after_reload": 2,
+      "web_backend_observation": {
+        "summary_requests_succeeded": 2,
+        "results_with_summary": 2
+      }
+    }
+  ]
 }
