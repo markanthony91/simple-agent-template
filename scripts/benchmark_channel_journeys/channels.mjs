@@ -53,9 +53,11 @@ const peaks = {
   runtime_running: 0,
   connections: 0,
 };
+let providerParts = 0;
 const meta = {
   async send(route, input, part) {
     const providerId = "wamid.lab." + randomUUID();
+    providerParts++;
     await sleep(30);
     const rec = waiting.get(input.message_id);
     const cb = (async () => {
@@ -71,7 +73,7 @@ const meta = {
         ],
       });
       const callbackAck = performance.now();
-      await receipts.waitDelivered(route, providerId);
+
       if (rec && part.toLowerCase().includes(rec.expect))
         rec.resolve(callbackAck - rec.start);
       else if (rec) rec.last = part.slice(0, 140);
@@ -268,6 +270,16 @@ try {
   await Promise.all(c.threads.map((_, i) => journey(i, start)));
   await workers.stop();
   await Promise.all(callbacks);
+  const receiptCounts = await receipts.reconcile(providerParts);
+  if (
+    receiptCounts.matched !== providerParts ||
+    receiptCounts.recorded !== providerParts ||
+    receiptCounts.unmatched
+  )
+    errors.push({
+      channel: "callback",
+      error: "incomplete_receipt_reconciliation",
+    });
   clearInterval(sampler);
   await sampling;
   const counts = reportChannels();
@@ -286,6 +298,7 @@ try {
         elapsed_seconds: (performance.now() - start) / 1000,
         channels: counts,
         gateway_states: states,
+        receipts: receiptCounts,
         peaks,
         errors,
       },

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
-import { EventEmitter, once } from "node:events";
+import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readFile, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -68,14 +69,6 @@ export async function startReceipts(c, { gatewayBase, token, appSecret }) {
         return fetch(gatewayBase + dest.pathname, options);
       },
     });
-    const finished = new EventEmitter();
-    const key = (r, id) => [r.waba_id, r.phone_number_id, id].join("/");
-    const finish = store.finishReceipt;
-    store.finishReceipt = async (receipt, matched) => {
-      await finish(receipt, matched);
-      if (receipt.status.status === "delivered")
-        finished.emit(key(receipt, receipt.status.id));
-    };
     const errors = [];
     agent = createWhatsAppAgent({
       store,
@@ -104,13 +97,6 @@ export async function startReceipts(c, { gatewayBase, token, appSecret }) {
           relay = null;
         });
     }, 1000);
-    const lookup = async (r, id) =>
-      (
-        await db.query(
-          "SELECT received_at,provider_at,gateway_matched AS matched FROM zerai_channels.whatsapp_delivery_receipts WHERE waba_id=$1 AND phone_number_id=$2 AND provider_id=$3 AND status='delivered'",
-          [r.waba_id, r.phone_number_id, id],
-        )
-      ).rows[0];
     return {
       url,
       errors,
@@ -145,33 +131,21 @@ export async function startReceipts(c, { gatewayBase, token, appSecret }) {
         assert.equal(response.status, 200);
         return response.json();
       },
-      async waitDelivered(route, providerId) {
-        const controller = new AbortController();
-        const done = once(finished, key(route, providerId), {
-          signal: controller.signal,
-        });
-        done.catch(() => {});
-        const timeout = setTimeout(() => controller.abort(), 35000);
-        try {
-          let row = await lookup(route, providerId);
-          if (row?.matched == null) {
-            await done;
-            row = await lookup(route, providerId);
-          }
-          assert.equal(
-            row?.matched,
-            true,
-            "Canais could not match the delivered receipt to a gateway part",
-          );
-          return {
-            received_at: row.received_at.toISOString(),
-            provider_at: row.provider_at.toISOString(),
-            matched: true,
-          };
-        } finally {
-          clearTimeout(timeout);
-          controller.abort();
-        }
+      async reconcile(expected) {
+        const until = performance.now() + 90000;
+        let totals;
+        do {
+          const {
+            rows: [row],
+          } = await db.query(`select count(*)::int as recorded,
+            count(*) filter(where gateway_matched)::int as matched,
+            count(*) filter(where gateway_matched=false)::int as unmatched
+            from zerai_channels.whatsapp_delivery_receipts where status='delivered'`);
+          totals = row;
+          if (totals.unmatched || totals.matched >= expected) break;
+          await sleep(400);
+        } while (performance.now() < until);
+        return { expected, ...totals };
       },
       close,
     };

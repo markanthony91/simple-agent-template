@@ -1,6 +1,6 @@
 # Validação das jornadas de web e WhatsApp
 
-O objetivo é que pelo menos 95% dos turnos de cada canal recebam a primeira informação útil em até três segundos. No chat, o relógio começa no envio do formulário e termina ao exibir o conteúdo esperado no navegador. No WhatsApp do laboratório, começa antes do POST de entrada e termina ao receber o HTTP 200 do webhook do Canais para o primeiro recibo de entrega de uma parte com o conteúdo esperado. A diferença usa o mesmo relógio monotônico do gerador antes do envio e depois do retorno. O ensaio aguarda também a associação durável do recibo à parte correta no Gateway. Uma resposta ausente conta como falha no total previsto.
+O objetivo é que pelo menos 95% dos turnos de cada canal recebam a primeira informação útil em até três segundos. No chat, o relógio começa no envio do formulário e termina ao exibir o conteúdo esperado no navegador. No WhatsApp do laboratório, começa antes do POST de entrada e termina ao receber o HTTP 200 do webhook do Canais para o primeiro recibo de entrega de uma parte com o conteúdo esperado. A diferença usa o mesmo relógio monotônico do gerador antes do envio e depois do retorno. Ao final do ensaio, uma conferência independente no banco exige que o Gateway tenha associado todos os recibos às partes enviadas. A latência dessa conferência não entra na espera da pessoa. Uma resposta ausente conta como falha no total previsto.
 
 ## Escopo do laboratório
 
