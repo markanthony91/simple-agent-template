@@ -15,3 +15,12 @@ Configure uma única instância em cada serviço. No adicional, ative Serverless
 No PostgreSQL, langgraph.oss_runs registra queue_channel, queue_scope, executor_service, created_at e started_at. Meça a fila e o tempo ao primeiro texto web e ao primeiro aceite WhatsApp separadamente por canal. O aceite pela Meta, o recibo de entrega ao telefone e o primeiro texto visível no navegador representam etapas diferentes. Conte pedidos acima de 3 segundos e sem resposta. As latências de um provedor sintético devem ser identificadas no resultado.
 
 Para desabilitar a expansão, retire RUNTIME_BURST_URL da origem, confirme que o supervisor voltou a standby e aguarde a suspensão. Para retornar à disciplina FIFO anterior, desative OSS_RUNTIME_FAIR_QUEUE_ENABLED em ambos os serviços. Para reativar o piloto antigo, restaure a lista restrita de Assistants. A migração de fila é aditiva. Mantenha o volume e as referências históricas durante rollback.
+
+O gateway pode repetir um POST em `/threads/{id}/runs/wait` enviando a mesma
+`Idempotency-Key` (UUID) após conferir `idempotent_runs_wait: true` em
+`GET /info`. Essa capacidade usa a fila PostgreSQL. A mesma thread, Assistant
+e entrada retornam o resultado da execução original, inclusive em pedidos
+concorrentes. A reutilização da chave com outro conteúdo, Assistant ou thread
+retorna HTTP 409. A garantia depende da retenção do registro em
+`langgraph.oss_runs`. Uma execução perdida que terminou em falha continua
+exigindo reconciliação das ferramentas antes de qualquer nova execução.

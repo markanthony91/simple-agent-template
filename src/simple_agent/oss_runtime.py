@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager, closing, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import psycopg
 import redis
@@ -449,6 +449,7 @@ async def info(_request):
             "version": "oss-canary",
             "role": "worker" if worker else "api",
             "shared_storage": worker,
+            "idempotent_runs_wait": _redis_enabled() and not worker,
         }
     )
 
@@ -1007,14 +1008,18 @@ def _run_channel(run_id):
     return f"{_RUN_KEY}:events:{run_id}"
 
 
-def _enqueue_run(run_id, assistant_id, input_value, thread_id, client):
+class IdempotencyConflict(ValueError):
+    pass
+
+
+def _enqueue_run(run_id, assistant_id, input_value, thread_id, client, keyed=False):
     with _db() as db, db.transaction():
         if thread_id:
             # Serialize admission to the same thread before assigning its place in the queue.
             db.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 3))", (thread_id,)
             )
-        db.execute(
+        inserted = db.execute(
             """INSERT INTO langgraph.oss_runs(run_id,thread_id,assistant_id,input,created_at,admission_seq,
                                               queue_channel,queue_scope)
                SELECT %s,%s,%s,%s,clock_timestamp(),nextval('langgraph.oss_run_admission_seq'),
@@ -1023,7 +1028,8 @@ def _enqueue_run(run_id, assistant_id, input_value, thread_id, client):
                            WHEN (SELECT metadata->>'channel' FROM langgraph.oss_threads
                                  WHERE thread_id=%s)='whatsapp' THEN 'whatsapp' ELSE 'web' END,
                       (SELECT record #>> '{context,portfolio_context,scope_id}'
-                       FROM langgraph.legacy_assistants WHERE assistant_id::text=%s)""",
+                       FROM langgraph.legacy_assistants WHERE assistant_id::text=%s)
+               ON CONFLICT (run_id) DO NOTHING""",
             (
                 run_id,
                 thread_id,
@@ -1036,6 +1042,17 @@ def _enqueue_run(run_id, assistant_id, input_value, thread_id, client):
                 assistant_id,
             ),
         )
+        if inserted.rowcount == 0:
+            if (
+                keyed
+                and db.execute(
+                    """SELECT 1 FROM langgraph.oss_runs
+                   WHERE run_id=%s AND thread_id=%s AND assistant_id=%s AND input=%s""",
+                    (run_id, thread_id, assistant_id, Jsonb(input_value)),
+                ).fetchone()
+            ):
+                return run_id
+            raise IdempotencyConflict()
     # The queue contains only wake-up signals. PostgreSQL owns the run input.
     try:
         client.lpush(f"{_RUN_KEY}:wake", "1")
@@ -1298,20 +1315,37 @@ async def run_wait(request):
     body = await request.json()
     thread_id = request.path_params.get("thread_id")
 
+    key = request.headers.get("idempotency-key")
+    if key is not None:
+        if not (_redis_enabled() and thread_id):
+            return _response({"detail": "idempotency_not_supported"}, 400)
+        try:
+            key = str(UUID(key))
+            thread_id = str(UUID(thread_id))
+        except ValueError:
+            return _response({"detail": "invalid_idempotency_key_or_thread"}, 400)
+
     if _redis_enabled():
         if not body.get("assistant_id") or not isinstance(body.get("input"), dict):
             return _response({"detail": "invalid_request"}, 400)
 
-        run_id = str(uuid4())
-        with _redis() as client:
-            await run_in_threadpool(
-                _enqueue_run,
-                run_id,
-                body["assistant_id"],
-                body["input"],
-                thread_id,
-                client,
-            )
+        # Client keys live in a UUIDv5 namespace, separate from server-generated v4 runs.
+        run_id = str(
+            uuid5(NAMESPACE_URL, f"urn:zerai:thread-wait:{key}") if key else uuid4()
+        )
+        try:
+            with _redis() as client:
+                await run_in_threadpool(
+                    _enqueue_run,
+                    run_id,
+                    body["assistant_id"],
+                    body["input"],
+                    thread_id,
+                    client,
+                    key is not None,
+                )
+        except IdempotencyConflict:
+            return _response({"detail": "idempotency_conflict"}, 409)
         deadline = time.monotonic() + 180
         while time.monotonic() < deadline:
             row = await run_in_threadpool(_run_row, run_id)
