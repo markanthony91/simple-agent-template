@@ -120,3 +120,31 @@ def test_origin_unavailable_does_not_enable_tools_from_local_defaults(
     monkeypatch.setattr(replica_storage, "read", offline)
     with pytest.raises(OSError, match="origin_offline"):
         ToolRegistry(tmp_path).enabled_names()
+
+
+def test_pollers_share_outage_sample_and_recover_after_one_second(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    clock = [0.0]
+    calls = []
+    monkeypatch.setattr(replica_storage.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(replica_storage, "_next_probe", float("-inf"))
+    monkeypatch.setattr(replica_storage, "_origin_ready", False)
+
+    def sometimes_available(*_):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError
+
+    monkeypatch.setattr(replica_storage, "read", sometimes_available)
+
+    def poll(_):
+        with pytest.raises(OSError, match="unavailable"):
+            replica_storage.check_origin()
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(poll, range(20)))
+    assert len(calls) == 1
+    clock[0] = 1
+    replica_storage.check_origin()
+    assert len(calls) == 2

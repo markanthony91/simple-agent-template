@@ -83,18 +83,23 @@ def read(resource, key):
 
 
 _health_lock = threading.Lock()
-_last_healthy = float("-inf")
+_next_probe = float("-inf")
+_origin_ready = False
 
 
 def check_origin():
-    # One probe per process, including while many workers are polling an idle queue.
-    global _last_healthy
-    if time.monotonic() - _last_healthy < 1:
-        return
+    # All local workers share one positive or negative sample per second.
+    global _next_probe, _origin_ready
     with _health_lock:
-        if time.monotonic() - _last_healthy >= 1:
-            read("registry", "current")
-            _last_healthy = time.monotonic()
+        if time.monotonic() >= _next_probe:
+            try:
+                read("registry", "current")
+                _origin_ready = True
+            except (OSError, ValueError):
+                _origin_ready = False
+            _next_probe = time.monotonic() + 1
+        if not _origin_ready:
+            raise OSError("replica_storage_unavailable")
 
 
 def source(resource, key):
