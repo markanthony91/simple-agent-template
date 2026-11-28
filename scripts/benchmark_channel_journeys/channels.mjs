@@ -238,6 +238,7 @@ try {
   web = await startWeb(c);
   const start = performance.now();
   let checkpoint = 0;
+  const firstWaitMs = { gateway: null, runtime: null };
   async function observe() {
     try {
       const {
@@ -245,9 +246,16 @@ try {
       } =
         await pool.query(`select (select count(*) from zerai_gateway.inbound_messages where status='pending') gateway_pending,
       count(*) filter(where status='queued') runtime_queued,count(*) filter(where status='running') runtime_running,
+      extract(epoch from (clock_timestamp()-min(created_at) filter(where status='queued'))) * 1000 as oldest_runtime_ms,
       (select count(*) from pg_stat_activity where datname=current_database()) connections from langgraph.oss_runs`);
       for (const key of Object.keys(peaks))
         peaks[key] = Math.max(peaks[key], Number(row[key]));
+      if (c.onDemandRuntime) {
+        const gateway = await store.queueMetrics();
+        const elapsed = Math.round(performance.now() - start);
+        if (gateway.oldest_ready_ms >= 350) firstWaitMs.gateway ??= elapsed;
+        if (Number(row.oldest_runtime_ms) >= 350) firstWaitMs.runtime ??= elapsed;
+      }
       if (performance.now() - checkpoint >= 30000) {
         checkpoint = performance.now();
         await writeFile(
@@ -271,7 +279,7 @@ try {
       sampling = observe().finally(() => {
         sampling = null;
       });
-  }, 2000);
+  }, c.onDemandRuntime ? 100 : 2000);
   await Promise.all(c.threads.map((_, i) => journey(i, start)));
   await workers.stop();
   await Promise.all(callbacks);
@@ -304,6 +312,7 @@ try {
         channels: counts,
         web_pix_visible_after_reload: webPixAfterReload,
         gateway_states: states,
+        ...(c.onDemandRuntime && { first_observed_350ms_wait_after_start_ms: firstWaitMs }),
         receipts: receiptCounts,
         peaks,
         errors,
