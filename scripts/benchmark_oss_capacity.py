@@ -51,7 +51,7 @@ class Model(BaseHTTPRequestHandler):
         )
         scopes = [marker for marker in MARKERS if marker in system]
         tag = user[-1]
-        if not (len(scopes) == 1 and re.fullmatch(r"[a-f0-9]{32}-[12]", tag)):
+        if not (len(scopes) == 1 and re.fullmatch(r"[a-f0-9]{32}-[1-9][0-9]*", tag)):
             self.send_error(400)
             return
         # Check that every previous turn received by the provider belongs to this thread.
@@ -267,6 +267,30 @@ def observe_claims(dsn):
             worker.join()
 
 
+def schedule_metrics(results, stage_start):
+    # Include client scheduling delay so a stalled generator cannot hide a late reply.
+    windows = {}
+    for r in results:
+        group = windows.setdefault(int((r["scheduled_at"] - stage_start) / 300), {})
+        counters = group.setdefault(r["channel"], {"turns": 0, "within_3s": 0})
+        counters["turns"] += 1
+        lag = r["start_at"] - r["scheduled_at"]
+        counters["within_3s"] += bool(
+            not r.get("error") and r["first"] is not None and lag + r["first"] <= 3
+        )
+    return {
+        "scheduled_arrivals": len(results),
+        "initial_to_last_request_seconds": round(
+            max(r["start_at"] for r in results) - min(r["start_at"] for r in results),
+            3,
+        ),
+        "client_schedule_lag_seconds": stats(
+            r["start_at"] - r["scheduled_at"] for r in results
+        ),
+        "five_minute_windows_from_scheduled_arrival": dict(sorted(windows.items())),
+    }
+
+
 async def stage(client, bases, assistants, db, users, args, provider, marks):
     threads = [str(uuid4()) for _ in range(users)]
     # Deterministic mix across both portfolios, without putting one channel first.
@@ -314,10 +338,15 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
 
     async def user(i, thread):
         nonlocal active, peak
-        await asyncio.sleep(args.spread * i / users)
+        slots = range(i, args.arrivals or users * args.turns, users)
+        if args.arrivals is None:
+            await asyncio.sleep(args.spread * i / users)
         items = []
-        for n in range(args.turns):
-            if n:
+        for n, slot in enumerate(slots):
+            if args.arrivals:
+                due = stage_start + slot * args.spread / args.arrivals
+                await asyncio.sleep(max(0, due - time.perf_counter()))
+            elif n:
                 await asyncio.sleep(args.think + i % 11)
             active += 1
             peak = max(peak, active)
@@ -334,6 +363,8 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
                     channels[i],
                 )
             )
+            if args.arrivals:
+                items[-1]["scheduled_at"] = due
             active -= 1
         return items
 
@@ -423,6 +454,7 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
     ]
     return {
         "users": users,
+        **(schedule_metrics(results, stage_start) if args.arrivals else {}),
         "channels": per_channel,
         "started_utc": utc_start,
         "model_calls": sum(provider.calls[r["tag"]] for r in results),
@@ -485,8 +517,8 @@ async def run_load(bases, token, dsn, args, provider):
             "whatsapp_percent_requested": args.whatsapp_percent,
             "fair_queue": args.fair_queue,
             "spread_seconds": args.spread,
-            "think_seconds_min": args.think,
-            "think_jitter_seconds_max": 10,
+            "think_seconds_min": None if args.arrivals else args.think,
+            "think_jitter_seconds_max": None if args.arrivals else 10,
             "synthetic_model_seconds": args.model_seconds,
             "stages": [],
         }
@@ -602,7 +634,13 @@ def main():
         help="kill the local ingress during two streams, with one worker per replica",
     )
     parser.add_argument("--users", nargs="+", type=int, default=[100, 250, 500, 1000])
-    parser.add_argument("--turns", type=int, choices=(1, 2), default=2)
+    pacing = parser.add_mutually_exclusive_group()
+    pacing.add_argument("--turns", type=int, choices=(1, 2), default=2)
+    pacing.add_argument(
+        "--arrivals",
+        type=int,
+        help="total turns spaced evenly over --spread, rotating across --users sessions",
+    )
     parser.add_argument(
         "--spread",
         type=float,
@@ -632,6 +670,10 @@ def main():
     args = parser.parse_args()
     if (
         not all(1 <= n <= 1000 for n in args.users)
+        or (
+            args.arrivals is not None
+            and (args.arrivals < max(args.users) or args.spread <= 0)
+        )
         or not 0 <= args.whatsapp_percent <= 100
         or not 1 <= args.workers <= 40
         or min(args.spread, args.think, args.model_seconds) < 0
