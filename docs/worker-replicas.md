@@ -26,6 +26,12 @@ O trabalhador consulta a fixture da carteira e a habilitação das ferramentas n
 
 A origem é uma dependência para novas leituras. Se perder acesso à origem, o worker deixa de adquirir trabalho após a checagem de prontidão. Uma execução que já depende de uma leitura pode falhar. Consulte o estado do turno antes de repetir uma operação com efeito externo. A cópia local de snapshots não recupera versões já ausentes no volume. [Auditoria do volume e dos limites de conexão](evidence/aurora-replica-storage-2026-11-28.md)
 
+## Busca de conhecimento da Aurora nos dois executores
+
+O piloto do escopo 7 usa `OKF_RAW_PILOT_SCOPE_ID=7` para buscar na raiz da instituição e `OKF_PUBLIC_FAQ_SCOPES=7` para a leitura antecipada de FAQ. Configure os dois valores tanto na origem quanto no serviço de expansão. O worker obtém o snapshot pelo armazenamento compartilhado. A seleção da raiz depende do ambiente do processo que executar o turno.
+
+Em 28/11/2026 foi ajustada a variável do piloto RAW no serviço de expansão. O Railway aplicou a mesma imagem do deployment anterior. No deployment `9a220417-935c-4d5e-88d2-c5c1ec0ce2a8` do worker e no `febf7dbd-9441-4d5c-b2b5-ce7cb5b9f67c` da origem, o endpoint `/info` retornou 200. Uma consulta de leitura com o estado da mesma sessão do escopo 7 resolveu `INSTITUTIONS/aurora-sintetica` nas duas instâncias. A busca por “horário de atendimento” retornou os mesmos dez resultados na mesma ordem. Ambas rejeitaram uma busca direcionada a outra instituição. O teste exercitou a navegação e a busca com um snapshot já existente.
+
 ## Ensaio local reproduzível
 
 Com PostgreSQL e Redis descartáveis, configure `OSS_REDIS_TEST_DATABASE_URL` e `OSS_REDIS_TEST_URL`. Execute `python -m pytest -q tests/unit_tests/test_shared_worker_storage.py tests/integration_tests/test_shared_worker_storage.py`.
