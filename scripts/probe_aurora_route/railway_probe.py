@@ -49,11 +49,13 @@ def railway_json(service, runtime, source):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in TARGETS:
-        raise SystemExit("Usage: python3 railway_probe.py gateway|route")
-    service, runtime, filename = TARGETS[sys.argv[1]]
-    print(
-        json.dumps(
-            railway_json(service, runtime, (HERE / filename).read_text()), indent=2
-        )
-    )
+    if len(sys.argv) != 2 or sys.argv[1] not in {*TARGETS, "faq-followup"}:
+        raise SystemExit("Usage: python3 railway_probe.py gateway|route|faq-followup")
+    scenario = sys.argv[1]
+    service, runtime, filename = TARGETS[
+        "route" if scenario == "faq-followup" else scenario
+    ]
+    source = (HERE / filename).read_text()
+    if scenario == "faq-followup":
+        source = f"SCENARIO={scenario!r}\n" + source
+    print(json.dumps(railway_json(service, runtime, source), indent=2))

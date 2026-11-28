@@ -1,5 +1,7 @@
 # Escala do atendimento por chat web e WhatsApp
 
+[Ensaio de uma hora, 1.000 conversas, medição no navegador e recuperação do WhatsApp](escala-sustentada-2026-11-28.md)
+
 ## Estado conferido em 28/11/2026 às 12h41 de Brasília
 
 | Componente do projeto agent-runtime-console | Configuração em uso no ambiente Railway production | Evidência |
