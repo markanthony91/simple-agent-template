@@ -1,10 +1,14 @@
 """Real HTTP, separate Runtime processes and ephemeral disks sharing session pins."""
 
+import asyncio
+from collections import Counter
+from http.server import ThreadingHTTPServer
 import json
 import os
 import secrets
 import subprocess
 import sys
+import threading
 from contextlib import ExitStack
 from uuid import uuid4
 
@@ -12,7 +16,15 @@ import httpx
 import pytest
 
 from scripts.apply_postgres_migrations import main as migrate
-from scripts.benchmark_oss_capacity import free_port, start, wait_ready
+from scripts.benchmark_oss_capacity import (
+    MARKERS,
+    Model,
+    free_port,
+    provision,
+    start,
+    turn,
+    wait_ready,
+)
 from simple_agent.services.okf_store import PersistentOKFStore
 from simple_agent.services.session_store import SessionStore
 from simple_agent.services.simulator_store import DEFAULT_FIXTURE, SimulatorStore
@@ -85,7 +97,24 @@ def test_volume_owner_serves_two_execution_disks_after_a_new_release(
             wait_ready(lambda: httpx.get(url + "/info", timeout=2).is_success, process)
             return url
 
-        owner = server("owner", {**base_env, "OSS_RUNTIME_REDIS_ENABLED": "false"})
+        model = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        model.delay, model.gates, model.calls = 0.02, {}, Counter()
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        stack.callback(model.server_close)
+        stack.callback(model.shutdown)
+        base_env.update(
+            LLM_BASE_URL=f"http://127.0.0.1:{model.server_port}/v1",
+            LLM_MODEL="synthetic",
+            LLM_API_KEY="local-only",
+        )
+        owner = server("owner", {**base_env, "OSS_RUNTIME_REDIS_ENABLED": "true"})
+        headers = {"X-Api-Key": base_env["OSS_RUNTIME_API_TOKEN"]}
+
+        async def assistants():
+            async with httpx.AsyncClient(headers=headers) as client:
+                return [await provision(client, owner, index) for index in (0, 1)]
+
+        ids = asyncio.run(assistants())
         clients = []
         for number in ("a", "b"):
             roots = {
@@ -96,6 +125,7 @@ def test_volume_owner_serves_two_execution_disks_after_a_new_release(
                 **roots,
                 "OSS_RUNTIME_REDIS_ENABLED": "true",
                 "OSS_RUNTIME_WORKER_ONLY": "true",
+                "OSS_RUNTIME_PARALLEL_ASSISTANTS": ids[1],
                 "RUNTIME_REPLICA_STORAGE_URL": owner,
             }
             url = server(number, env)
@@ -129,6 +159,44 @@ def test_volume_owner_serves_two_execution_disks_after_a_new_release(
             client.stdin.flush()
             return json.loads(client.stdout.readline())
 
+        async def concurrent_turns():
+            # Only the owner can process the first thread. Hold all three model calls
+            # until in-flight to prove both one-slot replicas actually executed turns.
+            tasks = []
+            async with httpx.AsyncClient(headers=headers, timeout=30) as client:
+                try:
+                    for i in (0, 1, 1):
+                        thread = str(uuid4())
+                        tag = thread.replace("-", "") + "-1"
+                        model.gates[tag] = threading.Event()
+                        out = await client.post(
+                            owner + "/threads",
+                            json={
+                                "thread_id": thread,
+                                "metadata": {"assistant_id": ids[i]},
+                            },
+                        )
+                        out.raise_for_status()
+                        tasks.append(
+                            asyncio.create_task(
+                                turn(client, owner, thread, ids[i], tag, MARKERS[i])
+                            )
+                        )
+                        async with asyncio.timeout(20):
+                            while model.calls[tag] != 1:
+                                if tasks[-1].done():
+                                    pytest.fail(
+                                        "turn ended before the synthetic provider gate"
+                                    )
+                                await asyncio.sleep(0.03)
+                finally:
+                    for gate in model.gates.values():
+                        gate.set()
+                    results = await asyncio.gather(*tasks)
+                assert len(results) == 3 and all("error" not in row for row in results)
+                assert list(model.calls.values()) == [1, 1, 1]
+
+        asyncio.run(concurrent_turns())
         before = [read(client, [old]) for client in clients]
         assert before[0] == before[1]
         assert (

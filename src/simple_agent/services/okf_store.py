@@ -46,7 +46,9 @@ class PersistentOKFStore(AtomicFiles):
             raise ValueError("Only Markdown files are supported")
         return candidate.as_posix()
 
-    def _normalize_files(self, files: dict[str, str]) -> dict[str, str]:
+    def _normalize_files(
+        self, files: dict[str, str], *, published_copy: bool = False
+    ) -> dict[str, str]:
         if not isinstance(files, dict) or not files:
             raise ValueError("Bundle has no files")
         normalized: dict[str, str] = {}
@@ -56,7 +58,7 @@ class PersistentOKFStore(AtomicFiles):
                     "Bundle files must map string paths to string contents"
                 )
             relative = self._safe_relative(raw_path)
-            if not content.strip():
+            if not published_copy and not content.strip():
                 raise ValueError(f"OKF file cannot be empty: {relative}")
             if relative in normalized:
                 raise ValueError("duplicate_normalized_path")
@@ -70,11 +72,17 @@ class PersistentOKFStore(AtomicFiles):
             raise ValueError("Root index.md is required")
         return normalized
 
-    def _root_files(self, root: Path) -> dict[str, str]:
+    def _root_files(
+        self, root: Path, *, preserve_bytes: bool = False
+    ) -> dict[str, str]:
         if any(p.is_symlink() for p in root.rglob("*")):
             raise ValueError("bundle_symlinks_forbidden")
         return {
-            str(path.relative_to(root)): path.read_text(encoding="utf-8")
+            str(path.relative_to(root)): (
+                path.read_bytes().decode("utf-8")
+                if preserve_bytes
+                else path.read_text(encoding="utf-8")
+            )
             for path in sorted(root.rglob("*.md"))
             if path.is_file()
         }
@@ -153,7 +161,9 @@ class PersistentOKFStore(AtomicFiles):
                 payload = replica_storage.read("bundle", snapshot_id)
                 if payload.get("bundle_id") != snapshot_id:
                     raise ValueError("replica_snapshot_mismatch")
-                normalized = self._normalize_files(payload.get("files"))
+                normalized = self._normalize_files(
+                    payload.get("files"), published_copy=True
+                )
             staging = self.bundles_root / f".{snapshot_id}-{uuid.uuid4().hex[:8]}"
             try:
                 self._write_files_atomic(staging, normalized)

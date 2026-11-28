@@ -148,3 +148,18 @@ def test_pollers_share_outage_sample_and_recover_after_one_second(monkeypatch):
     clock[0] = 1
     replica_storage.check_origin()
     assert len(calls) == 2
+
+
+def test_historical_markdown_is_copied_byte_for_byte(monkeypatch, tmp_path):
+    source = PersistentOKFStore(tmp_path / "owner")
+    monkeypatch.setenv("OKF_DATA_ROOT", str(source.root))
+    original = source.bundles_root / "v1"
+    original.mkdir()
+    (original / "index.md").write_bytes(b"# old\r\n\r\n")
+    (original / "empty.md").write_bytes(b"")
+    payload = replica_storage.source("bundle", "v1")
+    monkeypatch.setenv("OSS_RUNTIME_WORKER_ONLY", "true")
+    monkeypatch.setattr(replica_storage, "read", lambda *args: payload)
+    copy = PersistentOKFStore(tmp_path / "reader").bundle_root("v1")
+    assert (copy / "index.md").read_bytes() == (original / "index.md").read_bytes()
+    assert (copy / "empty.md").read_bytes() == b""

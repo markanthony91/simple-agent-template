@@ -115,7 +115,9 @@ def source(resource, key):
             raise ValueError("invalid_snapshot")
         return {
             "bundle_id": key,
-            "files": store._normalize_files(store._root_files(root)),
+            "files": store._normalize_files(
+                store._root_files(root, preserve_bytes=True), published_copy=True
+            ),
         }
     if resource == "active" and key == "current":
         return PersistentOKFStore().active_metadata()
