@@ -366,12 +366,25 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
     # The wait endpoint returns the final state without a run header. Match its
     # disposable input marker to the persisted run ID, then validate its reply.
     run_by_tag = {r[4]: r[0] for r in rows}
+    if args.fair_queue:
+        classes = dict(
+            db.execute(
+                """SELECT input->'messages'->0->>'content', ARRAY[queue_channel,queue_scope]
+                   FROM langgraph.oss_runs WHERE thread_id=ANY(%s::uuid[])""",
+                (threads,),
+            ).fetchall()
+        )
     errors = Counter()
     for item in results:
         if item["channel"] == "whatsapp":
             item["run_id"] = run_by_tag.get(item["tag"])
 
         err = item.get("error")
+        if args.fair_queue and classes.get(item["tag"]) != [
+            item["channel"],
+            str(9001 + MARKERS.index(item["scope"])),
+        ]:
+            err = "incorrect_durable_queue_class"
         if not err and by_id.get(item.get("run_id")) != (
             "succeeded",
             f"{item['scope']} {item['tag']}",
