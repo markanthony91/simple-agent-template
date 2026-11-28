@@ -24,7 +24,6 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 import psycopg
 import redis
 import redis.asyncio as async_redis
-from langgraph.checkpoint.postgres import PostgresSaver
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -47,6 +46,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from simple_agent.admin_graph_v2 import graph as admin_graph
+from simple_agent.checkpoint_order import OrderedPostgresSaver
 from simple_agent.delivery_segments import split_reply_for_delivery
 from simple_agent.managed_graph import graph as agent_graph
 from simple_agent.llm_control_plane import resolve_routes
@@ -283,7 +283,7 @@ def _state(db, thread_id):
             "parent_checkpoint": None,
         }
     graph = copy.copy(agent_graph)
-    graph.checkpointer = PostgresSaver(db)
+    graph.checkpointer = OrderedPostgresSaver(db)
     snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
     return {
         "values": snapshot.values,
@@ -309,6 +309,7 @@ def _setup():
     if replica_storage.worker_only():
         # Only the volume owner migrates. Waking during a campaign must not take DDL locks.
         with _dedicated_db() as db:
+            db.execute("SELECT write_seq,legacy_order_id FROM langgraph.checkpoints LIMIT 0")
             db.execute(
                 "SELECT admission_seq,queue_channel,executor_service FROM langgraph.oss_runs LIMIT 0"
             )
@@ -417,7 +418,7 @@ def _setup():
                          channel text NOT NULL, scope text NOT NULL,
                          last_claim bigint NOT NULL, PRIMARY KEY(channel, scope))""")
         db.execute("CREATE SEQUENCE IF NOT EXISTS langgraph.oss_claim_seq")
-        PostgresSaver(db).setup()
+        OrderedPostgresSaver(db).setup()
 
 
 async def info(_request):
@@ -806,7 +807,7 @@ async def thread_delete(request):
                 ).fetchone()
             ):
                 return "busy"
-            PostgresSaver(db).delete_thread(thread_id)
+            OrderedPostgresSaver(db).delete_thread(thread_id)
             db.execute(
                 "DELETE FROM langgraph.oss_threads WHERE thread_id=%s", (thread_id,)
             )
@@ -875,7 +876,7 @@ async def thread_history(request):
             if error:
                 return [_state(db, request.path_params["thread_id"])]
             graph = copy.copy(agent_graph)
-            graph.checkpointer = PostgresSaver(db)
+            graph.checkpointer = OrderedPostgresSaver(db)
             limit = min(max(int(body.get("limit", 10)), 1), 100)
             return [
                 {
@@ -957,7 +958,7 @@ def _run(assistant_id, input_value, thread_id=None, stream=False, *, connection=
             graph = copy.copy(GRAPHS[graph_id])
             config = assistant.get("config") or {}
             if thread_id:
-                graph.checkpointer = PostgresSaver(db)
+                graph.checkpointer = OrderedPostgresSaver(db)
                 config = {
                     **config,
                     "configurable": {

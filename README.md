@@ -1,4 +1,8 @@
-# Agent Runtime — OKF simulator (0.19.6)
+# Agent Runtime — OKF simulator (0.21.1)
+
+## 0.21.1 — continuação da conversa entre réplicas
+
+No Runtime OSS, o PostgreSQL ordena os novos checkpoints pela sequência de gravação. Uma réplica pode continuar a conversa mesmo quando o seu relógio está atrás do relógio da réplica anterior. A leitura por identificador continua disponível para inspecionar uma versão ou abrir uma ramificação. [Implantação, compatibilidade e teste](docs/worker-replicas.md#ordem-dos-checkpoints)
 
 ## 0.19.6 — catálogo do bridge Lovable para Canais
 
