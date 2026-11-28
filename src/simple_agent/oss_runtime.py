@@ -398,6 +398,13 @@ def _setup():
         db.execute("""CREATE INDEX IF NOT EXISTS oss_runs_admission_idx
                       ON langgraph.oss_runs(COALESCE(admission_seq,0),created_at,run_id)
                       WHERE status='queued'""")
+        db.execute("""ALTER TABLE langgraph.oss_runs
+                         ADD COLUMN IF NOT EXISTS queue_channel text NOT NULL DEFAULT 'web',
+                         ADD COLUMN IF NOT EXISTS queue_scope text""")
+        db.execute("""CREATE TABLE IF NOT EXISTS langgraph.oss_queue_turns (
+                         channel text NOT NULL, scope text NOT NULL,
+                         last_claim bigint NOT NULL, PRIMARY KEY(channel, scope))""")
+        db.execute("CREATE SEQUENCE IF NOT EXISTS langgraph.oss_claim_seq")
         PostgresSaver(db).setup()
 
 
@@ -984,9 +991,26 @@ def _enqueue_run(run_id, assistant_id, input_value, thread_id, client):
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 3))", (thread_id,)
             )
         db.execute(
-            """INSERT INTO langgraph.oss_runs(run_id,thread_id,assistant_id,input,created_at,admission_seq)
-               VALUES (%s,%s,%s,%s,clock_timestamp(),nextval('langgraph.oss_run_admission_seq'))""",
-            (run_id, thread_id, assistant_id, Jsonb(input_value)),
+            """INSERT INTO langgraph.oss_runs(run_id,thread_id,assistant_id,input,created_at,admission_seq,
+                                              queue_channel,queue_scope)
+               SELECT %s,%s,%s,%s,clock_timestamp(),nextval('langgraph.oss_run_admission_seq'),
+                      CASE WHEN %s THEN 'whatsapp'
+                           WHEN %s THEN 'system'
+                           WHEN (SELECT metadata->>'channel' FROM langgraph.oss_threads
+                                 WHERE thread_id=%s)='whatsapp' THEN 'whatsapp' ELSE 'web' END,
+                      (SELECT record #>> '{context,portfolio_context,scope_id}'
+                       FROM langgraph.legacy_assistants WHERE assistant_id::text=%s)""",
+            (
+                run_id,
+                thread_id,
+                assistant_id,
+                Jsonb(input_value),
+                assistant_id == "okf_admin"
+                and input_value.get("operation") == "ensure_whatsapp_session",
+                assistant_id in {"raw_compiler", "okf_admin"},
+                thread_id,
+                assistant_id,
+            ),
         )
     # The queue contains only wake-up signals. PostgreSQL owns the run input.
     try:
@@ -1020,9 +1044,26 @@ def _expire_runs():
 
 def _claim_run(db, assistant_ids=None):
     with db.transaction():
+        fair = os.getenv("OSS_RUNTIME_FAIR_QUEUE_ENABLED") == "true"
+        joins, priority = "", ""
+        if fair:
+            # Serialize the small scheduling decision across replicas, never the execution.
+            db.execute("SELECT pg_advisory_xact_lock(710432, 1)")
+            joins = """
+                LEFT JOIN (SELECT queue_channel, count(*) n FROM langgraph.oss_runs
+                           WHERE status='running' GROUP BY 1) c ON c.queue_channel=q.queue_channel
+                LEFT JOIN (SELECT queue_channel, coalesce(queue_scope,assistant_id) scope, count(*) n
+                           FROM langgraph.oss_runs WHERE status='running' GROUP BY 1,2) p
+                       ON p.queue_channel=q.queue_channel AND p.scope=coalesce(q.queue_scope,q.assistant_id)
+                LEFT JOIN langgraph.oss_queue_turns ct ON ct.channel=q.queue_channel AND ct.scope=''
+                LEFT JOIN langgraph.oss_queue_turns pt ON pt.channel=q.queue_channel
+                       AND pt.scope=coalesce(q.queue_scope,q.assistant_id)
+            """
+            priority = "coalesce(c.n,0),coalesce(ct.last_claim,0),coalesce(p.n,0),coalesce(pt.last_claim,0),"
         row = db.execute(
-            """SELECT run_id::text,thread_id::text,assistant_id,input
-               FROM langgraph.oss_runs AS q WHERE q.status='queued'
+            f"""SELECT q.run_id::text,q.thread_id::text,q.assistant_id,q.input,
+                       q.queue_channel,coalesce(q.queue_scope,q.assistant_id) AS queue_scope
+               FROM langgraph.oss_runs AS q {joins} WHERE q.status='queued'
                  AND (%s::text[] IS NULL OR q.assistant_id=ANY(%s::text[]))
                  AND NOT EXISTS (
                      SELECT 1 FROM langgraph.oss_runs AS earlier
@@ -1032,11 +1073,19 @@ def _claim_run(db, assistant_ids=None):
                              (COALESCE(earlier.admission_seq,0),earlier.created_at,earlier.run_id)
                               < (COALESCE(q.admission_seq,0),q.created_at,q.run_id)))
                  )
-               ORDER BY COALESCE(q.admission_seq,0),q.created_at,q.run_id
+               ORDER BY {priority} COALESCE(q.admission_seq,0),q.created_at,q.run_id
                FOR UPDATE OF q SKIP LOCKED LIMIT 1""",
             (assistant_ids, assistant_ids),
         ).fetchone()
         if row:
+            if fair:
+                db.execute(
+                    """INSERT INTO langgraph.oss_queue_turns AS t(channel,scope,last_claim)
+                              SELECT %s,s,nextval('langgraph.oss_claim_seq')
+                              FROM unnest(ARRAY['',%s]::text[]) s
+                              ON CONFLICT(channel,scope) DO UPDATE SET last_claim=excluded.last_claim""",
+                    (row["queue_channel"], row["queue_scope"]),
+                )
             # The checkpoint connection owns execution until finalization or process loss.
             db.execute(
                 "SELECT pg_advisory_lock(hashtextextended(%s, 2))", (row["run_id"],)
