@@ -291,7 +291,7 @@ def main():
                               count(*) FILTER (WHERE result->'messages'->-1->>'content' ILIKE '%Resumo da sua negociação%')
                        FROM langgraph.oss_runs
                        WHERE queue_channel = 'web' AND status = 'succeeded'
-                         AND input::text ILIKE '%confirmo o pagamento%'"""
+                         AND input::text ILIKE '%confirmo o acordo%'"""
                 ).fetchone()
                 report["web_backend_observation"] = {
                     "summary_requests_succeeded": web[0],

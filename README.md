@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.21.1)
+# Agent Runtime — OKF simulator (0.22.0)
+
+## 0.22.0 — simulação e aceite do acordo
+
+A ferramenta `generate_payment_offer` apresenta primeiro a simulação, com os valores
+e a forma de pagamento. Para fechar, o cliente responde **Confirmo o acordo** logo
+após esse resumo. O Runtime confere novamente o saldo, o prazo da simulação e a
+política. Uma alteração de condições exige nova simulação e novo aceite. Só o
+aceite da simulação vigente registra o acordo e gera o código de homologação.
 
 ## 0.21.1 — continuação da conversa entre réplicas
 

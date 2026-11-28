@@ -76,7 +76,7 @@ function navigationAudit(messages) {
         const calls = delta.flatMap(m => (m.tool_calls || []).map(c => ({name: c.name, id: c.id, args: c.name.startsWith('okf_') ? c.args : undefined})));
         const outcomes = delta.filter(m => m.type === 'tool' && ['verify_and_get_customer', 'generate_payment_offer'].includes(m.name)).map(m => {
           const data = JSON.parse(m.content);
-          return {name: m.name, verified: data.verified, created: data.created, reason: data.reason};
+          return {name: m.name, verified: data.verified, simulated: data.simulated, created: data.created, reason: data.reason};
         });
         const result = {label, started_at: at, finished_at: new Date().toISOString(), ui_ms: Math.round(uiMs), with_state_inspection_ms: Math.round(performance.now() - start), calls, outcomes};
         report.turns.push(result);
@@ -85,10 +85,15 @@ function navigationAudit(messages) {
       }
       await turn('Olá, tenho uma pendência e quero negociar.', 'opening');
       await turn(String(fixture.cpf).slice(0, 3), 'identity');
-      let last = await turn(scenario.text, 'offer');
-      if (!last.outcomes.some(x => x.created || x.reason)) last = await turn(scenario.name === 'pix' ? 'Sim, pode gerar a proposta à vista por PIX.' : 'Sim, pode gerar em 3 parcelas no boleto.', 'confirmation');
+      const quote = await turn(scenario.text, 'offer');
+      if (!quote.outcomes.some(x => x.simulated && x.created === false) ||
+          quote.outcomes.some(x => x.created) ||
+          !messages.at(-1)?.additional_kwargs?.payment_quote_id)
+        throw Error('expected_uncommitted_visible_quote');
+      const confirmation = await turn('Confirmo o acordo', 'confirmation');
       report.navigation = navigationAudit(messages);
-      report.created = report.turns.some(t => t.outcomes.some(x => x.created));
+      report.created = confirmation.outcomes.some(x => x.created);
+      if (!report.created) throw Error('confirmed_offer_missing');
       report.finished_at = new Date().toISOString();
       fs.writeFileSync(output, JSON.stringify(reports, null, 2));
       console.log(JSON.stringify({scenario: scenario.name, thread_id: report.thread_id, created: report.created, navigation: report.navigation}));

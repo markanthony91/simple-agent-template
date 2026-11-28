@@ -6,7 +6,12 @@ from langchain.agents.middleware import ModelRequest, dynamic_prompt
 
 from simple_agent.graph import calculator, utc_now
 from simple_agent.prompt_loader import load_agent_prompt
-from simple_agent.tool_middleware import demo_reset, direct_reply, filter_enabled_tools
+from simple_agent.tool_middleware import (
+    demo_reset,
+    direct_reply,
+    filter_enabled_tools,
+    payment_confirmation,
+)
 from simple_agent.tools.okf_tools import OKF_TOOLS
 from simple_agent.tools.collection_tools import COLLECTION_TOOLS
 from simple_agent.tools.payment_tools import PAYMENT_TOOLS
@@ -49,6 +54,7 @@ graph = create_agent(
         NegotiationContinuationMiddleware(),
         filter_enabled_tools,
         LLMFallbackMiddleware(),
+        payment_confirmation,
         direct_reply,
     ],
     name="simple_agent",

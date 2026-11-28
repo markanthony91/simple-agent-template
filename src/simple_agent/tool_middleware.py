@@ -6,9 +6,9 @@ import asyncio
 import logging
 import socket
 import unicodedata
-from decimal import Decimal, InvalidOperation
 from time import perf_counter
 from typing import Any, Awaitable, Callable
+from uuid import uuid4
 
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -20,6 +20,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import AIMessage, RemoveMessage, SystemMessage, ToolMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
+from simple_agent.services import payment_quote
 from simple_agent.services.tool_registry import ToolRegistry
 from simple_agent.tool_observability import (
     extract_trace_ids,
@@ -112,15 +113,6 @@ UNBOUND_IDENTITY_REPLY = (
 )
 
 
-def _brl(value: Any) -> str:
-    try:
-        number = Decimal(str(value)).quantize(Decimal("0.01"))
-    except (InvalidOperation, ValueError):
-        return "valor indisponível"
-    whole, cents = f"{number:,.2f}".split(".")
-    return f"R$ {whole.replace(',', '.')},{cents}"
-
-
 def _direct_failure(reason: str) -> str:
     return {
         "canonical_policy_required": "Ainda preciso consultar a política de negociação indicada pelo documento para concluir a proposta.",
@@ -174,68 +166,20 @@ def render_direct_reply(tool_name: str, content: Any) -> str | None:
         )
     if tool_name != "generate_payment_offer":
         return None
-    if not payload.get("created"):
+    if not payload.get("created") and not payload.get("simulated"):
         if payload.get("reason") == "down_payment_required" and payload.get(
             "minimum_down_payment_amount"
         ):
             return (
-                f"Para essa condição, a entrada mínima é de {_brl(payload['minimum_down_payment_amount'])}. "
+                f"Para essa condição, a entrada mínima é de {payment_quote.brl(payload['minimum_down_payment_amount'])}. "
                 "Você consegue pagar esse valor de entrada?"
             )
         return _direct_failure(str(payload.get("reason") or ""))
     offer = payload["offer"]
+    if payload.get("simulated"):
+        return payment_quote.preview(offer, payload["method"])
     payment = payload["payment"]
-    cash = offer["payment_type"] == "cash"
-    lines = [
-        "**Resumo da sua negociação**",
-        f"Valor da dívida: **{_brl(offer['debt_amount'])}**",
-    ]
-    has_discount = Decimal(offer["discount_amount"]) > 0
-    if has_discount:
-        percentage = format(
-            Decimal(offer["discount_percentage"]).normalize(), "f"
-        ).replace(".", ",")
-        label = "Desconto à vista" if cash else "Desconto"
-        lines.append(f"{label} ({percentage}%): − **{_brl(offer['discount_amount'])}**")
-    lines.extend(
-        [
-            f"**Valor final: {_brl(offer['negotiated_amount'])}**",
-            "Forma de pagamento: **À vista**"
-            if cash
-            else "Forma de pagamento: **Parcelado**",
-            f"Método: **{'PIX' if payment['method'] == 'pix' else 'Boleto'}**",
-        ]
-    )
-    if not cash:
-        lines = [
-            "Resumo da sua negociação",
-            "",
-            f"Valor da dívida: {_brl(offer['debt_amount'])}",
-        ]
-        if has_discount:
-            lines.append(
-                f"Desconto ({percentage}%): − {_brl(offer['discount_amount'])}"
-            )
-        lines.extend(
-            [
-                "Forma de pagamento: Parcelado",
-                f"Método: {'PIX' if payment['method'] == 'pix' else 'Boleto'}",
-                "",
-                "Parcelamento",
-            ]
-        )
-        for index, amount in enumerate(offer["installment_schedule"], 1):
-            label = (
-                "Entrada (1ª parcela)"
-                if index == 1 and Decimal(offer.get("down_payment_amount", "0")) > 0
-                else f"{index}ª parcela"
-            )
-            lines.append(f"{label}: {_brl(amount)}")
-        lines.extend(["", f"Total da negociação: {_brl(offer['negotiated_amount'])}"])
-    if has_discount:
-        ending = " pagando à vista" if cash else ""
-        lines.append(f"**Você economiza {_brl(offer['discount_amount'])}{ending}.**")
-    return "\n".join(lines) + (
+    return payment_quote.summary(offer, payment["method"]) + (
         f"\n\nCódigo dummy: {payment['payment_code']}\n\n"
         "Esta simulação não gera cobrança nem pagamento real.\n\n"
         "Para concluir, informe o e-mail que receberá a proposta e as instruções simuladas."
@@ -293,6 +237,81 @@ class DemoResetMiddleware(AgentMiddleware):
                     content=RESET_DEMO_REPLY,
                     response_metadata={"finish_reason": "stop"},
                 ),
+            ],
+        }
+
+    async def abefore_model(self, state, runtime) -> dict[str, Any] | None:
+        return await asyncio.to_thread(self.before_model, state, runtime)
+
+
+class PaymentConfirmationMiddleware(AgentMiddleware):
+    """Route a matching acceptance back to the tool that priced the quote."""
+
+    @hook_config(can_jump_to=["tools", "end"])
+    def before_model(self, state, runtime) -> dict[str, Any] | None:
+        messages = state.get("messages", [])
+        if not messages or messages[-1].type != "human":
+            return None
+        user = messages[-1]
+        acceptance = payment_quote.acceptance(user.content)
+        if not acceptance:
+            return None
+        previous = messages[-2] if len(messages) > 1 else None
+        metadata = (
+            previous.additional_kwargs if previous and previous.type == "ai" else {}
+        )
+        if not (
+            acceptance["subject"]
+            or metadata.get("payment_quote_id")
+            or metadata.get("payment_quote_refused")
+        ):
+            return None
+        allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
+        if (
+            allowed is not None and "generate_payment_offer" not in allowed
+        ) or "generate_payment_offer" not in registry.enabled_names():
+            return None
+        key = get_config()["configurable"]["thread_id"]
+        pending = SessionStore().read(key).get("pending_payment_quote")
+        if not payment_quote.confirmed_quote(messages, user.id, pending):
+            if metadata.get("payment_agreement_created"):
+                text = "O acordo desta proposta já foi registrado."
+            else:
+                text = "Para confirmar um acordo, você precisa receber uma simulação válida. Posso consultar outra condição para você."
+            return {
+                "jump_to": "end",
+                "messages": [
+                    AIMessage(
+                        content=text,
+                        additional_kwargs={
+                            "deterministic_reply": True,
+                            "payment_quote_refused": True,
+                        },
+                    )
+                ],
+            }
+        offer = pending["offer"]
+        args = {
+            "payment_type": offer["payment_type"],
+            "method": pending["method"],
+            "policy_path": offer["policy_source"]["path"],
+            "installments": offer["installments"],
+            "down_payment_amount": offer.get("down_payment_amount", "0"),
+            "discount_percentage": pending.get("requested_discount"),
+        }
+        return {
+            "jump_to": "tools",
+            "messages": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "generate_payment_offer",
+                            "id": "quote_" + uuid4().hex,
+                            "args": args,
+                        }
+                    ],
+                )
             ],
         }
 
@@ -363,6 +382,20 @@ class DirectReplyMiddleware(AgentMiddleware):
             return None
         key = get_config().get("configurable", {}).get("thread_id")
         session = SessionStore().read(key)
+        quote_metadata = {}
+        if tool_message.name == "generate_payment_offer":
+            payload = json.loads(tool_message.content)
+            if payload.get("simulated"):
+                offer = payload["offer"]
+                quote_metadata["payment_quote_id"] = offer["offer_id"]
+                session = {**session, "offers": {offer["offer_id"]: offer}}
+            elif payload.get("created"):
+                quote_metadata["payment_agreement_created"] = True
+            elif payload.get("reason") not in {
+                "down_payment_required",
+                "offer_terms_missing",
+            }:
+                quote_metadata["payment_quote_refused"] = True
         report = audit_response(reply, session)
         report.update(
             mode="deterministic_backend",
@@ -388,6 +421,7 @@ class DirectReplyMiddleware(AgentMiddleware):
                     additional_kwargs={
                         "deterministic_reply": True,
                         "response_audit": report,
+                        **quote_metadata,
                     },
                 )
             ]
@@ -739,9 +773,20 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 not unbound or getattr(tool, "name", None) not in UNBOUND_BLOCKED_TOOLS
             )
         ]
-        evidence = public_faq_reads(
-            request.messages, session, {tool.name for tool in tools}
-        )
+        tool_names = {tool.name for tool in tools}
+        if "generate_payment_offer" in tool_names:
+            quote_rule = (
+                "\nPara cotar condições pessoais, use generate_payment_offer após validar "
+                "a identidade. Só apresente os valores calculados pela ferramenta. Se "
+                "faltar política aplicável, informe a indisponibilidade da condição. "
+                "Solicite e-mail para a proposta e apresente o código somente após created=true."
+            )
+            content = (
+                content + quote_rule
+                if isinstance(content, str)
+                else [*content, {"type": "text", "text": quote_rule}]
+            )
+        evidence = public_faq_reads(request.messages, session, tool_names)
         if evidence:
             content = (
                 content + FAQ_INSTRUCTION
@@ -881,3 +926,4 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
 filter_enabled_tools = FilterEnabledToolsMiddleware()
 demo_reset = DemoResetMiddleware()
 direct_reply = DirectReplyMiddleware()
+payment_confirmation = PaymentConfirmationMiddleware()

@@ -7,6 +7,7 @@ import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 
+from tests.support.payment_consent import reply_to_quote
 from simple_agent.services.offer_policy import (
     policy_document_scope,
     validate_policy,
@@ -74,10 +75,11 @@ def test_unread_policy_recovers_without_customer_repeating_terms(isolated, async
     assert json.loads(first.content)["recoverable"] is True
     assert "okf_read" in json.loads(first.content)["recovery"]
     assert result["messages"][-1].additional_kwargs["deterministic_reply"] is True
-    assert "Resumo da sua negociação" in result["messages"][-1].content
+    assert result["messages"][-1].additional_kwargs["payment_quote_id"]
+    assert "DUMMY-" not in result["messages"][-1].content
     state = SessionStore().read(key)
     assert (
-        len(state["offers"]) == len(state["agreements"]) == len(state["payments"]) == 1
+        len(state["offers"]) == len(state["agreements"]) == len(state["payments"]) == 0
     )
 
 
@@ -104,7 +106,8 @@ def test_recovery_stops_after_one_retry_and_resets_next_turn(isolated):
         {"configurable": {"thread_id": key}},
     )
     assert model.calls == 3
-    assert "Resumo da sua negociação" in result["messages"][-1].content
+    assert result["messages"][-1].additional_kwargs["payment_quote_id"]
+    assert "DUMMY-" not in result["messages"][-1].content
 
 
 def test_undefined_terms_are_not_retried(isolated):
@@ -178,6 +181,9 @@ def test_one_policy_read_per_operation_and_no_cache_between_operations(
     args = dict(
         payment_type="installment", method="boleto", installments=3, policy_path=PATH
     )
+    preview = call(generate_payment_offer, rt, **args)
+    reply_to_quote(rt, preview)
+    reads.clear()
     with capture_timing() as timing:
         first = call(generate_payment_offer, rt, **args)
     assert first["created"] and len(reads) == 1

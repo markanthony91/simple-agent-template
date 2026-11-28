@@ -22,12 +22,11 @@ def main():
         os.environ["LLM_API_KEY"] = "synthetic"
         os.environ["LANGSMITH_TRACING"] = "false"
         from simple_agent.services.okf_store import PersistentOKFStore
-        from simple_agent.tools.payment_tools import generate_payment_offer
+        from tests.support.payment_consent import accept_payment
         from tests.unit_tests.test_pilot_journeys import seed, read_policy, PATH
         from tests.unit_tests.test_collection_identity_gates import (
             runtime,
             verify,
-            call,
         )
 
         seed(PersistentOKFStore(), approve=True)
@@ -50,8 +49,7 @@ def main():
 
                 with patch.object(Path, "read_text", counted):
                     started = time.perf_counter()
-                    result = call(
-                        generate_payment_offer,
+                    result = accept_payment(
                         rt,
                         payment_type=kind,
                         method=method,
@@ -65,6 +63,7 @@ def main():
                 json.dumps(
                     {
                         "method": method,
+                        "measured_operation": "quote_and_confirmation",
                         "runs": len(durations),
                         "median_ms": round(statistics.median(durations), 3),
                         "policy_reads": sorted(set(reads)),

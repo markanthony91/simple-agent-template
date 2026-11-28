@@ -93,18 +93,19 @@ def test_auxiliary_read_then_canonical_read_and_pix_without_new_question(
     assert first["reason"] == "canonical_policy_required"
     assert first["canonical_policy_path"] == PATH
     assert first["recoverable"] and "okf_read" in first["recovery"]
-    assert "Resumo da sua negociação" in messages[-1].content
+    assert messages[-1].additional_kwargs["payment_quote_id"]
+    assert "DUMMY-" not in messages[-1].content
     assert [m.name for m in messages if m.type == "tool"] == [
         "generate_payment_offer",
         "okf_read",
         "generate_payment_offer",
     ]
-    state = SessionStore().read("canonical-test")
+    quote = json.loads([m for m in messages if m.type == "tool"][-1].content)
+    assert quote["simulated"] and quote["method"] == "pix"
     assert (
-        len(state["offers"]) == len(state["agreements"]) == len(state["payments"]) == 1
+        messages[-1].additional_kwargs["payment_quote_id"] == quote["offer"]["offer_id"]
     )
-    payment = next(iter(state["payments"].values()))
-    assert payment["method"] == "pix" and payment["policy_source"]["path"] == PATH
+    assert_no_financial_action("canonical-test")
 
 
 @pytest.mark.parametrize(

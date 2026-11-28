@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.support.payment_consent import accept_payment, reply_to_quote
 from simple_agent.services.session_store import SessionStore
 from simple_agent.services.simulator_store import SimulatorStore
 from simple_agent.services.tool_registry import ToolRegistry
@@ -26,8 +27,7 @@ def generate(isolated, key="origin", demo=False, method="boleto"):
     rt = runtime(key, "Quero pagar em 3 parcelas por boleto")
     assert verify(rt)["verified"]
     read_policy(rt)
-    result = call(
-        tools.generate_payment_offer,
+    result = accept_payment(
         rt,
         payment_type="installment" if method == "boleto" else "cash",
         installments=3 if method == "boleto" else 1,
@@ -202,6 +202,11 @@ def test_failed_index_write_rolls_back_offer_and_session(isolated, monkeypatch):
     rt = runtime("rollback")
     assert verify(rt)["verified"]
     read_policy(rt)
+
+    terms = dict(
+        payment_type="installment", installments=3, method="boleto", policy_path=PATH
+    )
+    reply_to_quote(rt, call(tools.generate_payment_offer, rt, **terms))
 
     def fail(*args):
         raise sqlite3.OperationalError("synthetic failure")

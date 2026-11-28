@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 
+from tests.support.payment_consent import reply_to_quote
 from simple_agent.services.channel_console import ChannelConsoleError
 from simple_agent.services.session_store import SessionStore
 from simple_agent.tools import payment_tools
@@ -54,12 +55,13 @@ def test_modality_matrix(isolated, kind, method, count, reason):
         assert result["created"] is False and result["reason"] == reason
         assert_no_financial_action("matrix")
     else:
-        assert result["created"] is True
+        assert result["simulated"] and not result["created"]
+        assert_no_financial_action("matrix")
         assert result["offer"]["installments"] == count
         schedule = list(map(Decimal, result["offer"]["installment_schedule"]))
         assert sum(schedule) == Decimal(result["offer"]["negotiated_amount"])
         assert max(schedule) - min(schedule) <= Decimal("0.01")
-        assert result["payment"]["method"] == method
+        assert result["method"] == method
 
 
 @pytest.mark.parametrize(
@@ -104,18 +106,19 @@ def test_legacy_fixture_restrictions_do_not_override_policy(
     rt = prepared(isolated)
     with SessionStore().transaction("matrix") as state:
         state["fixture"]["eligibility"][restriction] = value
-    assert generate(rt)["created"] is True
+    assert generate(rt)["simulated"] is True
 
 
 def test_offer_uses_okf_policy_without_fixture_eligibility(isolated):
     rt = prepared(isolated)
     with SessionStore().transaction("matrix") as state:
         state["fixture"].pop("eligibility", None)
-    assert generate(rt)["created"] is True
+    assert generate(rt)["simulated"] is True
 
 
 def test_parallel_replays_create_exactly_one_payment(isolated):
     rt = prepared(isolated)
+    reply_to_quote(rt, generate(rt))
     with ThreadPoolExecutor(max_workers=4) as executor:
         results = list(executor.map(lambda _: generate(rt), range(4)))
     assert all(result == results[0] for result in results)
@@ -127,6 +130,7 @@ def test_parallel_replays_create_exactly_one_payment(isolated):
 
 def test_payment_and_email_cannot_cross_sessions(isolated):
     rt = prepared(isolated)
+    reply_to_quote(rt, generate(rt))
     payment_id = generate(rt)["payment"]["payment_id"]
     other = runtime("other", "Envie para test@example.com")
     assert verify(other)["verified"]
@@ -151,6 +155,7 @@ def test_email_outcomes_and_replay_never_claim_false_success(
     isolated, monkeypatch, outcome
 ):
     rt = prepared(isolated)
+    reply_to_quote(rt, generate(rt, "cash", "pix", 1))
     payment_id = generate(rt, "cash", "pix", 1)["payment"]["payment_id"]
     dispatched = []
     monkeypatch.setattr(payment_tools, "_email_plan", lambda context: ({}, context))
@@ -177,6 +182,7 @@ def test_email_outcomes_and_replay_never_claim_false_success(
 
 def test_email_catalog_failure_does_not_dispatch(isolated, monkeypatch):
     rt = prepared(isolated)
+    reply_to_quote(rt, generate(rt))
     payment_id = generate(rt)["payment"]["payment_id"]
 
     def fail(context):
@@ -196,6 +202,7 @@ def test_email_catalog_failure_does_not_dispatch(isolated, monkeypatch):
 
 def test_partial_settlement_should_not_close_installment_agreement(isolated):
     rt = prepared(isolated)
+    reply_to_quote(rt, generate(rt))
     result = generate(rt)
     payment_tools.simulate_payment_settled("matrix", result["payment"]["payment_id"])
     agreement = SessionStore().read("matrix")["agreements"][result["offer"]["offer_id"]]

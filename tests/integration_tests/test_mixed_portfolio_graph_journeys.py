@@ -112,6 +112,12 @@ Pagamento à vista por PIX.
         assert f"funciona na {weekday}" in tools[1].content
         assert weekday in visible[-1].content
 
+    # Even an explicit acceptance with no preceding quote cannot reach the model or the issuer.
+    no_quote, no_tools = turn(71, [{"type": "text", "text": "Confirmo o acordo."}])
+    assert not no_tools and no_quote[-1].additional_kwargs["payment_quote_refused"]
+    assert "simulação válida" in no_quote[-1].content
+    assert not SessionStore().read("journey-71")["agreements"]
+
     _, denied = turn(
         72,
         "Posso consultar a outra instituição?",
@@ -147,6 +153,14 @@ Pagamento à vista por PIX.
     assert not refusal["created"] and refusal["reason"] == "policy_terms_exceeded"
     assert not SessionStore().read("journey-71")["agreements"]
 
+    refused_acceptance, no_tools = turn(71, "Aceito.")
+    assert (
+        not no_tools
+        and refused_acceptance[-1].additional_kwargs["payment_quote_refused"]
+    )
+    assert "simulação válida" in refused_acceptance[-1].content
+    assert not SessionStore().read("journey-71")["agreements"]
+
     resumed, tool_messages = turn(
         71,
         "Confirmo o pagamento à vista por PIX.",
@@ -158,11 +172,25 @@ Pagamento à vista por PIX.
     )
     assert sum(m.additional_kwargs.get(MARKER) is True for m in resumed) == 1
     assert [m.name for m in tool_messages] == ["okf_read", "generate_payment_offer"]
-    result = json.loads(tool_messages[1].content)
+    preview = json.loads(tool_messages[1].content)
+    assert preview["simulated"] and not preview["created"]
+    assert (
+        resumed[-1].additional_kwargs["payment_quote_id"]
+        == preview["offer"]["offer_id"]
+    )
+    state = SessionStore().read("journey-71")
+    assert not any(state[k] for k in ("offers", "agreements", "payments", "deliveries"))
+    # No scripted model output. Only the backend can issue this call after consent.
+    confirmed, confirmation_tools = turn(
+        71,
+        [{"type": "text", "text": "Confirmo"}, {"type": "text", "text": "o acordo."}],
+    )
+    assert len(confirmation_tools) == 1
+    result = json.loads(confirmation_tools[0].content)
     assert result["created"], result
     assert result["agreement"]["is_simulation"]
     code = result["payment"]["payment_code"]
-    assert code.startswith("DUMMY-PIX-") and code in resumed[-1].content
+    assert code.startswith("DUMMY-PIX-") and code in confirmed[-1].content
     assert (
         result["offer"]["negotiated_amount"]
         == DEFAULT_FIXTURE["debt"]["current_amount"]

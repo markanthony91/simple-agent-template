@@ -33,8 +33,8 @@ def main() -> None:
     source = Path(__file__).parents[1] / "examples" / "pilot-okf"
     files = {}
     for path in source.rglob("*.md"):
-        relative = path.relative_to(source).as_posix().replace(
-            "INSTITUTIONS/", "COMPANIES/"
+        relative = (
+            path.relative_to(source).as_posix().replace("INSTITUTIONS/", "COMPANIES/")
         )
         files[relative] = (
             path.read_text()
@@ -77,6 +77,7 @@ def main() -> None:
             "Quero consultar e negociar minha dívida.",
             "123",
             "Quero parcelar em 3 vezes pelo boleto.",
+            "Confirmo o acordo",
         ):
             started = time.perf_counter()
             result = request(
@@ -86,6 +87,15 @@ def main() -> None:
                     "input": {"messages": [{"role": "user", "content": text}]},
                 },
             )
+            if text == "Quero parcelar em 3 vezes pelo boleto.":
+                before = store.read(thread)
+                last = result["messages"][-1]
+                if (
+                    before["agreements"]
+                    or before["payments"]
+                    or not last.get("additional_kwargs", {}).get("payment_quote_id")
+                ):
+                    raise RuntimeError("synthetic_negotiation_preview_failed")
             turns.append(round((time.perf_counter() - started) * 1000, 2))
             tools.extend(
                 message.get("name")

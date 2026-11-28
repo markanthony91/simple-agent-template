@@ -5,24 +5,28 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { once } from "node:events";
 
-async function assertPixSummary(page) {
-  const summary = page.locator(".markdown-content").filter({
+async function assertPixSummary(page, confirmed) {
+  const summaries = page.locator(".markdown-content").filter({
     hasText: "Resumo da sua negociação",
   });
-  await summary.first().waitFor({ timeout: 12000 });
-  assert.equal(await summary.count(), 1, "expected_one_pix_summary");
-  const text = await summary.innerText();
-  for (const part of [
+  const preview = summaries.filter({ hasText: "Para fechar nestas condições" });
+  await preview.waitFor({ timeout: 12000 });
+  assert.ok(!(await preview.innerText()).includes("Código dummy:"));
+  if (confirmed) await summaries.filter({ hasText: "Código dummy:" }).waitFor({ timeout: 12000 });
+  assert.equal(await summaries.count(), confirmed ? 2 : 1);
+  const text = await summaries.nth(confirmed ? 1 : 0).innerText();
+  const parts = [
     "Valor da dívida:",
     "Valor final:",
     "Forma de pagamento: À vista",
     "Método: PIX",
+  ];
+  if (confirmed) parts.push(
     "Código dummy:",
     "Esta simulação não gera cobrança nem pagamento real.",
     "Para concluir, informe o e-mail",
-  ]) {
-    assert.ok(text.includes(part), "incomplete_pix_summary");
-  }
+  );
+  for (const part of parts) assert.ok(text.includes(part), "incomplete_pix_summary");
 }
 
 export async function startWeb(c) {
@@ -158,7 +162,7 @@ export async function startWeb(c) {
             close: () => context.close(),
             async verifyPixHistory() {
               await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
-              await assertPixSummary(page);
+              await assertPixSummary(page, true);
             },
             async turn(q, expected) {
               const field = page.getByPlaceholder("Type your message...");
@@ -232,7 +236,8 @@ export async function startWeb(c) {
               await page
                 .getByRole("button", { name: "Send", exact: true })
                 .waitFor({ timeout: 25000 });
-              if (expected === "resumo") await assertPixSummary(page);
+              if (expected === "para fechar nestas condições") await assertPixSummary(page, false);
+              if (expected === "código dummy:") await assertPixSummary(page, true);
               return elapsed;
             },
           };

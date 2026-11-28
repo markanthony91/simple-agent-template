@@ -86,7 +86,11 @@ def v7_offer(store, key, days, basis=None, **terms):
 
 def test_v7_pix_and_boleto_and_boundaries(isolated):
     pix = v7_offer(isolated, "v7-pix", 174, payment_type="cash", method="pix")
-    assert pix["created"] and pix["offer"]["discount_percentage"] == "0"
+    assert (
+        pix["simulated"]
+        and not pix["created"]
+        and pix["offer"]["discount_percentage"] == "0"
+    )
     boleto = v7_offer(
         isolated,
         "v7-boleto",
@@ -96,12 +100,17 @@ def test_v7_pix_and_boleto_and_boundaries(isolated):
         installments=4,
         down_payment_amount="50.00",
     )
-    assert boleto["created"] and boleto["offer"]["installment_schedule"] == [
-        "50.00",
-        "1941.14",
-        "1941.14",
-        "1941.14",
-    ]
+    assert (
+        boleto["simulated"]
+        and not boleto["created"]
+        and boleto["offer"]["installment_schedule"]
+        == [
+            "50.00",
+            "1941.14",
+            "1941.14",
+            "1941.14",
+        ]
+    )
     missing = v7_offer(
         isolated,
         "v7-entry",
@@ -143,7 +152,11 @@ def test_v7_pix_and_boleto_and_boundaries(isolated):
         method="pix",
         discount_percentage="20",
     )
-    assert discounted["created"] and discounted["offer"]["discount_percentage"] == "20"
+    assert (
+        discounted["simulated"]
+        and not discounted["created"]
+        and discounted["offer"]["discount_percentage"] == "20"
+    )
     out_of_range = v7_offer(
         isolated,
         "v7-discount-cap",
