@@ -5,6 +5,26 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { once } from "node:events";
 
+async function assertPixSummary(page) {
+  const summary = page.locator(".markdown-content").filter({
+    hasText: "Resumo da sua negociação",
+  });
+  await summary.first().waitFor({ timeout: 12000 });
+  assert.equal(await summary.count(), 1, "expected_one_pix_summary");
+  const text = await summary.innerText();
+  for (const part of [
+    "Valor da dívida:",
+    "Valor final:",
+    "Forma de pagamento: À vista",
+    "Método: PIX",
+    "Código dummy:",
+    "Esta simulação não gera cobrança nem pagamento real.",
+    "Para concluir, informe o e-mail",
+  ]) {
+    assert.ok(text.includes(part), "incomplete_pix_summary");
+  }
+}
+
 export async function startWeb(c) {
   const token = "a".repeat(64),
     email = "operator@example.test";
@@ -136,6 +156,10 @@ export async function startWeb(c) {
             .waitFor({ timeout: 12000 });
           return {
             close: () => context.close(),
+            async verifyPixHistory() {
+              await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
+              await assertPixSummary(page);
+            },
             async turn(q, expected) {
               const field = page.getByPlaceholder("Type your message...");
               await field.fill(q);
@@ -208,6 +232,7 @@ export async function startWeb(c) {
               await page
                 .getByRole("button", { name: "Send", exact: true })
                 .waitFor({ timeout: 25000 });
+              if (expected === "resumo") await assertPixSummary(page);
               return elapsed;
             },
           };
