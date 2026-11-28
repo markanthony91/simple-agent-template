@@ -1,0 +1,1207 @@
+{
+  "runtime_base_commit": "415b37102a786c1ffaa9de560a79ac2df9652665",
+  "started_utc": "2026-11-28T15:58:39.310595+00:00",
+  "steps": {
+    "step-2.5": {
+      "workers_per_replica": 4,
+      "runtime_sha256": "4954d4d5cbebf062d19acf4bb98e951ce666edc8fadd948fcdb959244f09416c",
+      "replicas": 2,
+      "whatsapp_percent_requested": 90,
+      "fair_queue": true,
+      "spread_seconds": 80.0,
+      "think_seconds_min": 35,
+      "think_jitter_seconds_max": 10,
+      "synthetic_model_seconds": 2.0,
+      "stages": [
+        {
+          "users": 200,
+          "channels": {
+            "web": {
+              "turns": 20,
+              "valid_replies": 20,
+              "within_3s": 17,
+              "within_3s_pct": 85.0,
+              "met_95pct_in_3s": false,
+              "first_useful_seconds": {
+                "p50": 1.099,
+                "p95": 4.742,
+                "p99": 7.277,
+                "p100": 7.277
+              },
+              "queue_seconds": {
+                "p50": 0.025,
+                "p95": 1.512,
+                "p99": 4.639,
+                "p100": 4.639
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 10,
+                "scope-lab-B": 10
+              }
+            },
+            "whatsapp": {
+              "turns": 180,
+              "valid_replies": 180,
+              "within_3s": 97,
+              "within_3s_pct": 53.89,
+              "met_95pct_in_3s": false,
+              "first_useful_seconds": {
+                "p50": 2.577,
+                "p95": 9.95,
+                "p99": 10.929,
+                "p100": 11.327
+              },
+              "queue_seconds": {
+                "p50": 0.051,
+                "p95": 4.776,
+                "p99": 6.43,
+                "p100": 6.943
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 90,
+                "scope-lab-B": 90
+              }
+            }
+          },
+          "started_utc": "2026-11-28T15:50:03.572228+00:00",
+          "model_calls": 200,
+          "turns": 200,
+          "seconds": 81.898,
+          "peak_requests": 29,
+          "http_bodies_sent": 200,
+          "accepted_run_headers": 20,
+          "peak_accepted_open_streams": 2,
+          "client_send_seconds": {
+            "p50": 0.001,
+            "p95": 0.004,
+            "p99": 0.013,
+            "p100": 0.034
+          },
+          "accept_seconds": {
+            "p50": 0.024,
+            "p95": 1.505,
+            "p99": 2.456,
+            "p100": 2.456
+          },
+          "stage_to_last_body_seconds": 79.605,
+          "stage_to_last_accept_seconds": 75.621,
+          "peak_arrivals_one_second": 3,
+          "peak_queued_sampled": 16,
+          "peak_running_sampled": 8,
+          "peak_db_client_connections_sampled": 31,
+          "db_statuses": {
+            "succeeded": 200
+          },
+          "errors": {},
+          "queue_seconds": {
+            "p50": 0.043,
+            "p95": 4.765,
+            "p99": 6.381,
+            "p100": 6.943
+          },
+          "monotonic_queue_count": 200,
+          "db_wall_queue_seconds": {
+            "p50": 0.046,
+            "p95": 6.565,
+            "p99": 7.689,
+            "p100": 8.11
+          },
+          "db_wall_queue_diff_over_one_second": 32,
+          "db_wall_queue_outside_client_bounds": 6,
+          "first_text_seconds": {
+            "p50": 2.526,
+            "p95": 9.917,
+            "p99": 10.639,
+            "p100": 11.327
+          },
+          "first_text_count": 200,
+          "end_seconds": {
+            "p50": 2.562,
+            "p95": 9.95,
+            "p99": 10.639,
+            "p100": 11.327
+          },
+          "unique_db_runs": 200
+        }
+      ],
+      "pg_max_connections": 100
+    },
+    "step-2": {
+      "workers_per_replica": 4,
+      "runtime_sha256": "4954d4d5cbebf062d19acf4bb98e951ce666edc8fadd948fcdb959244f09416c",
+      "replicas": 2,
+      "whatsapp_percent_requested": 90,
+      "fair_queue": true,
+      "spread_seconds": 100.0,
+      "think_seconds_min": 35,
+      "think_jitter_seconds_max": 10,
+      "synthetic_model_seconds": 2.0,
+      "stages": [
+        {
+          "users": 200,
+          "channels": {
+            "web": {
+              "turns": 20,
+              "valid_replies": 20,
+              "within_3s": 20,
+              "within_3s_pct": 100.0,
+              "met_95pct_in_3s": true,
+              "first_useful_seconds": {
+                "p50": 1.088,
+                "p95": 1.144,
+                "p99": 1.186,
+                "p100": 1.186
+              },
+              "queue_seconds": {
+                "p50": 0.023,
+                "p95": 0.056,
+                "p99": 0.062,
+                "p100": 0.062
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 10,
+                "scope-lab-B": 10
+              }
+            },
+            "whatsapp": {
+              "turns": 180,
+              "valid_replies": 180,
+              "within_3s": 180,
+              "within_3s_pct": 100.0,
+              "met_95pct_in_3s": true,
+              "first_useful_seconds": {
+                "p50": 2.29,
+                "p95": 2.312,
+                "p99": 2.347,
+                "p100": 2.544
+              },
+              "queue_seconds": {
+                "p50": 0.02,
+                "p95": 0.05,
+                "p99": 0.071,
+                "p100": 0.073
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 90,
+                "scope-lab-B": 90
+              }
+            }
+          },
+          "started_utc": "2026-11-28T15:51:38.095666+00:00",
+          "model_calls": 200,
+          "turns": 200,
+          "seconds": 101.801,
+          "peak_requests": 6,
+          "http_bodies_sent": 200,
+          "accepted_run_headers": 20,
+          "peak_accepted_open_streams": 1,
+          "client_send_seconds": {
+            "p50": 0.001,
+            "p95": 0.002,
+            "p99": 0.003,
+            "p100": 0.005
+          },
+          "accept_seconds": {
+            "p50": 0.031,
+            "p95": 0.039,
+            "p99": 0.043,
+            "p100": 0.043
+          },
+          "stage_to_last_body_seconds": 99.51,
+          "stage_to_last_accept_seconds": 94.535,
+          "peak_arrivals_one_second": 2,
+          "peak_queued_sampled": 1,
+          "peak_running_sampled": 5,
+          "peak_db_client_connections_sampled": 17,
+          "db_statuses": {
+            "succeeded": 200
+          },
+          "errors": {},
+          "queue_seconds": {
+            "p50": 0.021,
+            "p95": 0.051,
+            "p99": 0.064,
+            "p100": 0.073
+          },
+          "monotonic_queue_count": 200,
+          "db_wall_queue_seconds": {
+            "p50": 0.03,
+            "p95": 0.055,
+            "p99": 34.726,
+            "p100": 34.749
+          },
+          "db_wall_queue_diff_over_one_second": 3,
+          "db_wall_queue_outside_client_bounds": 3,
+          "first_text_seconds": {
+            "p50": 2.289,
+            "p95": 2.312,
+            "p99": 2.324,
+            "p100": 2.544
+          },
+          "first_text_count": 200,
+          "end_seconds": {
+            "p50": 2.289,
+            "p95": 2.312,
+            "p99": 2.324,
+            "p100": 2.544
+          },
+          "unique_db_runs": 200
+        }
+      ],
+      "pg_max_connections": 100
+    },
+    "confirm-2.5": {
+      "workers_per_replica": 4,
+      "runtime_sha256": "4954d4d5cbebf062d19acf4bb98e951ce666edc8fadd948fcdb959244f09416c",
+      "replicas": 2,
+      "whatsapp_percent_requested": 90,
+      "fair_queue": true,
+      "spread_seconds": 80.0,
+      "think_seconds_min": 35,
+      "think_jitter_seconds_max": 10,
+      "synthetic_model_seconds": 2.0,
+      "stages": [
+        {
+          "users": 200,
+          "channels": {
+            "web": {
+              "turns": 20,
+              "valid_replies": 20,
+              "within_3s": 20,
+              "within_3s_pct": 100.0,
+              "met_95pct_in_3s": true,
+              "first_useful_seconds": {
+                "p50": 1.082,
+                "p95": 1.157,
+                "p99": 1.295,
+                "p100": 1.295
+              },
+              "queue_seconds": {
+                "p50": 0.019,
+                "p95": 0.039,
+                "p99": 0.058,
+                "p100": 0.058
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 10,
+                "scope-lab-B": 10
+              }
+            },
+            "whatsapp": {
+              "turns": 180,
+              "valid_replies": 180,
+              "within_3s": 180,
+              "within_3s_pct": 100.0,
+              "met_95pct_in_3s": true,
+              "first_useful_seconds": {
+                "p50": 2.294,
+                "p95": 2.311,
+                "p99": 2.787,
+                "p100": 2.802
+              },
+              "queue_seconds": {
+                "p50": 0.022,
+                "p95": 0.058,
+                "p99": 0.08,
+                "p100": 0.084
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 90,
+                "scope-lab-B": 90
+              }
+            }
+          },
+          "started_utc": "2026-11-28T15:53:28.454138+00:00",
+          "model_calls": 200,
+          "turns": 200,
+          "seconds": 81.888,
+          "peak_requests": 7,
+          "http_bodies_sent": 200,
+          "accepted_run_headers": 20,
+          "peak_accepted_open_streams": 1,
+          "client_send_seconds": {
+            "p50": 0.001,
+            "p95": 0.002,
+            "p99": 0.003,
+            "p100": 0.003
+          },
+          "accept_seconds": {
+            "p50": 0.028,
+            "p95": 0.047,
+            "p99": 0.224,
+            "p100": 0.224
+          },
+          "stage_to_last_body_seconds": 79.605,
+          "stage_to_last_accept_seconds": 75.63,
+          "peak_arrivals_one_second": 3,
+          "peak_queued_sampled": 1,
+          "peak_running_sampled": 6,
+          "peak_db_client_connections_sampled": 19,
+          "db_statuses": {
+            "succeeded": 200
+          },
+          "errors": {},
+          "queue_seconds": {
+            "p50": 0.022,
+            "p95": 0.058,
+            "p99": 0.074,
+            "p100": 0.084
+          },
+          "monotonic_queue_count": 200,
+          "db_wall_queue_seconds": {
+            "p50": 0.031,
+            "p95": 0.057,
+            "p99": 34.735,
+            "p100": 34.759
+          },
+          "db_wall_queue_diff_over_one_second": 5,
+          "db_wall_queue_outside_client_bounds": 5,
+          "first_text_seconds": {
+            "p50": 2.292,
+            "p95": 2.311,
+            "p99": 2.326,
+            "p100": 2.802
+          },
+          "first_text_count": 200,
+          "end_seconds": {
+            "p50": 2.292,
+            "p95": 2.311,
+            "p99": 2.412,
+            "p100": 2.802
+          },
+          "unique_db_runs": 200
+        }
+      ],
+      "pg_max_connections": 100
+    },
+    "confirm-3": {
+      "workers_per_replica": 4,
+      "runtime_sha256": "4954d4d5cbebf062d19acf4bb98e951ce666edc8fadd948fcdb959244f09416c",
+      "replicas": 2,
+      "whatsapp_percent_requested": 90,
+      "fair_queue": true,
+      "spread_seconds": 66.66666666666667,
+      "think_seconds_min": 35,
+      "think_jitter_seconds_max": 10,
+      "synthetic_model_seconds": 2.0,
+      "stages": [
+        {
+          "users": 200,
+          "channels": {
+            "web": {
+              "turns": 20,
+              "valid_replies": 20,
+              "within_3s": 20,
+              "within_3s_pct": 100.0,
+              "met_95pct_in_3s": true,
+              "first_useful_seconds": {
+                "p50": 1.071,
+                "p95": 1.102,
+                "p99": 1.112,
+                "p100": 1.112
+              },
+              "queue_seconds": {
+                "p50": 0.019,
+                "p95": 0.036,
+                "p99": 0.044,
+                "p100": 0.044
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 10,
+                "scope-lab-B": 10
+              }
+            },
+            "whatsapp": {
+              "turns": 180,
+              "valid_replies": 180,
+              "within_3s": 180,
+              "within_3s_pct": 100.0,
+              "met_95pct_in_3s": true,
+              "first_useful_seconds": {
+                "p50": 2.29,
+                "p95": 2.308,
+                "p99": 2.342,
+                "p100": 2.435
+              },
+              "queue_seconds": {
+                "p50": 0.02,
+                "p95": 0.049,
+                "p99": 0.081,
+                "p100": 0.082
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 90,
+                "scope-lab-B": 90
+              }
+            }
+          },
+          "started_utc": "2026-11-28T15:55:01.914998+00:00",
+          "model_calls": 200,
+          "turns": 200,
+          "seconds": 68.646,
+          "peak_requests": 8,
+          "http_bodies_sent": 200,
+          "accepted_run_headers": 20,
+          "peak_accepted_open_streams": 1,
+          "client_send_seconds": {
+            "p50": 0.001,
+            "p95": 0.002,
+            "p99": 0.003,
+            "p100": 0.008
+          },
+          "accept_seconds": {
+            "p50": 0.024,
+            "p95": 0.035,
+            "p99": 0.038,
+            "p100": 0.038
+          },
+          "stage_to_last_body_seconds": 66.339,
+          "stage_to_last_accept_seconds": 63.024,
+          "peak_arrivals_one_second": 3,
+          "peak_queued_sampled": 1,
+          "peak_running_sampled": 7,
+          "peak_db_client_connections_sampled": 19,
+          "db_statuses": {
+            "succeeded": 200
+          },
+          "errors": {},
+          "queue_seconds": {
+            "p50": 0.02,
+            "p95": 0.048,
+            "p99": 0.073,
+            "p100": 0.082
+          },
+          "monotonic_queue_count": 200,
+          "db_wall_queue_seconds": {
+            "p50": 0.029,
+            "p95": 0.051,
+            "p99": 0.074,
+            "p100": 34.868
+          },
+          "db_wall_queue_diff_over_one_second": 2,
+          "db_wall_queue_outside_client_bounds": 2,
+          "first_text_seconds": {
+            "p50": 2.288,
+            "p95": 2.307,
+            "p99": 2.327,
+            "p100": 2.435
+          },
+          "first_text_count": 200,
+          "end_seconds": {
+            "p50": 2.288,
+            "p95": 2.307,
+            "p99": 2.327,
+            "p100": 2.435
+          },
+          "unique_db_runs": 200
+        }
+      ],
+      "pg_max_connections": 100
+    },
+    "confirm-3.5": {
+      "workers_per_replica": 4,
+      "runtime_sha256": "4954d4d5cbebf062d19acf4bb98e951ce666edc8fadd948fcdb959244f09416c",
+      "replicas": 2,
+      "whatsapp_percent_requested": 90,
+      "fair_queue": true,
+      "spread_seconds": 57.142857142857146,
+      "think_seconds_min": 35,
+      "think_jitter_seconds_max": 10,
+      "synthetic_model_seconds": 2.0,
+      "stages": [
+        {
+          "users": 200,
+          "channels": {
+            "web": {
+              "turns": 20,
+              "valid_replies": 20,
+              "within_3s": 20,
+              "within_3s_pct": 100.0,
+              "met_95pct_in_3s": true,
+              "first_useful_seconds": {
+                "p50": 1.08,
+                "p95": 1.239,
+                "p99": 1.249,
+                "p100": 1.249
+              },
+              "queue_seconds": {
+                "p50": 0.021,
+                "p95": 0.058,
+                "p99": 0.123,
+                "p100": 0.123
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 10,
+                "scope-lab-B": 10
+              }
+            },
+            "whatsapp": {
+              "turns": 180,
+              "valid_replies": 180,
+              "within_3s": 180,
+              "within_3s_pct": 100.0,
+              "met_95pct_in_3s": true,
+              "first_useful_seconds": {
+                "p50": 2.289,
+                "p95": 2.554,
+                "p99": 2.589,
+                "p100": 2.824
+              },
+              "queue_seconds": {
+                "p50": 0.021,
+                "p95": 0.08,
+                "p99": 0.202,
+                "p100": 0.279
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 90,
+                "scope-lab-B": 90
+              }
+            }
+          },
+          "started_utc": "2026-11-28T15:56:54.853501+00:00",
+          "model_calls": 200,
+          "turns": 200,
+          "seconds": 59.144,
+          "peak_requests": 10,
+          "http_bodies_sent": 200,
+          "accepted_run_headers": 20,
+          "peak_accepted_open_streams": 2,
+          "client_send_seconds": {
+            "p50": 0.001,
+            "p95": 0.002,
+            "p99": 0.003,
+            "p100": 0.008
+          },
+          "accept_seconds": {
+            "p50": 0.03,
+            "p95": 0.04,
+            "p99": 0.088,
+            "p100": 0.088
+          },
+          "stage_to_last_body_seconds": 56.865,
+          "stage_to_last_accept_seconds": 54.023,
+          "peak_arrivals_one_second": 4,
+          "peak_queued_sampled": 1,
+          "peak_running_sampled": 8,
+          "peak_db_client_connections_sampled": 21,
+          "db_statuses": {
+            "succeeded": 200
+          },
+          "errors": {},
+          "queue_seconds": {
+            "p50": 0.021,
+            "p95": 0.08,
+            "p99": 0.185,
+            "p100": 0.279
+          },
+          "monotonic_queue_count": 200,
+          "db_wall_queue_seconds": {
+            "p50": 0.029,
+            "p95": 0.07,
+            "p99": 0.216,
+            "p100": 34.773
+          },
+          "db_wall_queue_diff_over_one_second": 2,
+          "db_wall_queue_outside_client_bounds": 2,
+          "first_text_seconds": {
+            "p50": 2.287,
+            "p95": 2.552,
+            "p99": 2.576,
+            "p100": 2.824
+          },
+          "first_text_count": 200,
+          "end_seconds": {
+            "p50": 2.288,
+            "p95": 2.552,
+            "p99": 2.576,
+            "p100": 2.824
+          },
+          "unique_db_runs": 200
+        }
+      ],
+      "pg_max_connections": 100
+    },
+    "confirm-4": {
+      "workers_per_replica": 4,
+      "runtime_sha256": "4954d4d5cbebf062d19acf4bb98e951ce666edc8fadd948fcdb959244f09416c",
+      "replicas": 2,
+      "whatsapp_percent_requested": 90,
+      "fair_queue": true,
+      "spread_seconds": 50.0,
+      "think_seconds_min": 35,
+      "think_jitter_seconds_max": 10,
+      "synthetic_model_seconds": 2.0,
+      "stages": [
+        {
+          "users": 200,
+          "channels": {
+            "web": {
+              "turns": 20,
+              "valid_replies": 20,
+              "within_3s": 18,
+              "within_3s_pct": 90.0,
+              "met_95pct_in_3s": false,
+              "first_useful_seconds": {
+                "p50": 1.228,
+                "p95": 3.047,
+                "p99": 3.124,
+                "p100": 3.124
+              },
+              "queue_seconds": {
+                "p50": 0.126,
+                "p95": 1.847,
+                "p99": 1.948,
+                "p100": 1.948
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 10,
+                "scope-lab-B": 10
+              }
+            },
+            "whatsapp": {
+              "turns": 180,
+              "valid_replies": 180,
+              "within_3s": 39,
+              "within_3s_pct": 21.67,
+              "met_95pct_in_3s": false,
+              "first_useful_seconds": {
+                "p50": 4.69,
+                "p95": 7.584,
+                "p99": 7.819,
+                "p100": 7.862
+              },
+              "queue_seconds": {
+                "p50": 2.082,
+                "p95": 5.212,
+                "p99": 5.512,
+                "p100": 5.608
+              },
+              "turns_by_scope": {
+                "scope-lab-A": 90,
+                "scope-lab-B": 90
+              }
+            }
+          },
+          "started_utc": "2026-11-28T15:57:30.572547+00:00",
+          "model_calls": 200,
+          "turns": 200,
+          "seconds": 57.372,
+          "peak_requests": 29,
+          "http_bodies_sent": 200,
+          "accepted_run_headers": 20,
+          "peak_accepted_open_streams": 2,
+          "client_send_seconds": {
+            "p50": 0.001,
+            "p95": 0.003,
+            "p99": 0.006,
+            "p100": 0.011
+          },
+          "accept_seconds": {
+            "p50": 0.026,
+            "p95": 0.108,
+            "p99": 0.209,
+            "p100": 0.209
+          },
+          "stage_to_last_body_seconds": 49.757,
+          "stage_to_last_accept_seconds": 47.277,
+          "peak_arrivals_one_second": 4,
+          "peak_queued_sampled": 19,
+          "peak_running_sampled": 8,
+          "peak_db_client_connections_sampled": 28,
+          "db_statuses": {
+            "succeeded": 200
+          },
+          "errors": {},
+          "queue_seconds": {
+            "p50": 1.844,
+            "p95": 5.201,
+            "p99": 5.382,
+            "p100": 5.608
+          },
+          "monotonic_queue_count": 200,
+          "db_wall_queue_seconds": {
+            "p50": 1.236,
+            "p95": 5.324,
+            "p99": 37.555,
+            "p100": 39.281
+          },
+          "db_wall_queue_diff_over_one_second": 28,
+          "db_wall_queue_outside_client_bounds": 28,
+          "first_text_seconds": {
+            "p50": 4.073,
+            "p95": 7.573,
+            "p99": 7.684,
+            "p100": 7.862
+          },
+          "first_text_count": 200,
+          "end_seconds": {
+            "p50": 4.259,
+            "p95": 7.573,
+            "p99": 7.684,
+            "p100": 7.862
+          },
+          "unique_db_runs": 200
+        }
+      ],
+      "pg_max_connections": 100
+    }
+  },
+  "hour": {
+    "workers_per_replica": 4,
+    "runtime_sha256": "4954d4d5cbebf062d19acf4bb98e951ce666edc8fadd948fcdb959244f09416c",
+    "replicas": 2,
+    "whatsapp_percent_requested": 90,
+    "fair_queue": true,
+    "spread_seconds": 3600.0,
+    "think_seconds_min": null,
+    "think_jitter_seconds_max": null,
+    "synthetic_model_seconds": 2.0,
+    "stages": [
+      {
+        "users": 1000,
+        "scheduled_arrivals": 12600,
+        "initial_to_last_request_seconds": 3599.7,
+        "client_schedule_lag_seconds": {
+          "p50": 0.001,
+          "p95": 0.002,
+          "p99": 0.003,
+          "p100": 0.018
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "1": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "2": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "3": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "4": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "5": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 944
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "6": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "7": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "8": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "9": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "10": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 934
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          },
+          "11": {
+            "whatsapp": {
+              "turns": 945,
+              "within_3s": 945
+            },
+            "web": {
+              "turns": 105,
+              "within_3s": 105
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 1260,
+            "valid_replies": 1260,
+            "within_3s": 1260,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.075,
+              "p95": 1.149,
+              "p99": 1.199,
+              "p100": 1.637
+            },
+            "queue_seconds": {
+              "p50": 0.02,
+              "p95": 0.048,
+              "p99": 0.065,
+              "p100": 0.521
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 630,
+              "scope-lab-B": 630
+            }
+          },
+          "whatsapp": {
+            "turns": 11340,
+            "valid_replies": 11340,
+            "within_3s": 11328,
+            "within_3s_pct": 99.89,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 2.293,
+              "p95": 2.315,
+              "p99": 2.368,
+              "p100": 3.516
+            },
+            "queue_seconds": {
+              "p50": 0.02,
+              "p95": 0.05,
+              "p99": 0.069,
+              "p100": 1.138
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 5670,
+              "scope-lab-B": 5670
+            }
+          }
+        },
+        "started_utc": "2026-11-28T15:58:39.310595+00:00",
+        "model_calls": 12600,
+        "turns": 12600,
+        "seconds": 3602.12,
+        "peak_requests": 12,
+        "http_bodies_sent": 12600,
+        "accepted_run_headers": 1260,
+        "peak_accepted_open_streams": 2,
+        "client_send_seconds": {
+          "p50": 0.001,
+          "p95": 0.002,
+          "p99": 0.003,
+          "p100": 0.037
+        },
+        "accept_seconds": {
+          "p50": 0.029,
+          "p95": 0.045,
+          "p99": 0.056,
+          "p100": 0.169
+        },
+        "stage_to_last_body_seconds": 3599.716,
+        "stage_to_last_accept_seconds": 3596.871,
+        "peak_arrivals_one_second": 4,
+        "peak_queued_sampled": 3,
+        "peak_running_sampled": 8,
+        "peak_db_client_connections_sampled": 23,
+        "db_statuses": {
+          "succeeded": 12600
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 0.02,
+          "p95": 0.05,
+          "p99": 0.068,
+          "p100": 1.138
+        },
+        "monotonic_queue_count": 12600,
+        "db_wall_queue_seconds": {
+          "p50": 0.031,
+          "p95": 0.051,
+          "p99": 0.149,
+          "p100": 35.355
+        },
+        "db_wall_queue_diff_over_one_second": 151,
+        "db_wall_queue_outside_client_bounds": 151,
+        "first_text_seconds": {
+          "p50": 2.292,
+          "p95": 2.314,
+          "p99": 2.356,
+          "p100": 3.516
+        },
+        "first_text_count": 12600,
+        "end_seconds": {
+          "p50": 2.292,
+          "p95": 2.314,
+          "p99": 2.362,
+          "p100": 3.516
+        },
+        "unique_db_runs": 12600
+      }
+    ],
+    "pg_max_connections": 100
+  },
+  "process_sampling": {
+    "seconds_between_first_and_last_sample": 3600.33,
+    "samples": 361,
+    "sum_rss_mib_median": 303.27,
+    "sum_rss_mib_peak": 307.91,
+    "sum_rss_mib_first": 280.87,
+    "sum_rss_mib_last": 305.48,
+    "both_runtimes_mean_cpu_cores": 0.196,
+    "max_10s_cpu_cores": 0.389,
+    "sample_period_seconds": 10
+  },
+  "hosted_faq_followup": {
+    "scope": 7,
+    "at": "2026-11-28T15:51:55.811947+00:00",
+    "model": "google/gemini-3-flash-preview",
+    "fallback": null,
+    "resolve_ms": 48,
+    "turns": [
+      {
+        "case": "faq_publica",
+        "thread_hash": "8225cd8af3d6d4e0",
+        "first_text_ms": 5029,
+        "tool_calls": [
+          "okf_index",
+          "okf_index",
+          "okf_search"
+        ],
+        "tool_results": [
+          "okf_index",
+          "okf_index",
+          "okf_search"
+        ],
+        "finished_with_text": true,
+        "answer_chars": 225,
+        "human_turns": 1,
+        "reported_days": [
+          "30",
+          "45"
+        ],
+        "observed_models": [
+          "google/gemini-3-flash-preview"
+        ],
+        "total_ms": 5069,
+        "provider_calls": [
+          {
+            "model": "google/gemini-3-flash-preview",
+            "since_turn_ms": 99,
+            "status": 200,
+            "headers_ms": 1184,
+            "quota": {},
+            "correlation_hash": {
+              "cf-ray": "216e4cf7669224fd",
+              "sb-request-id": "e8b23cc819f6f2be"
+            }
+          },
+          {
+            "model": "google/gemini-3-flash-preview",
+            "since_turn_ms": 1386,
+            "status": 200,
+            "headers_ms": 1073,
+            "quota": {},
+            "correlation_hash": {
+              "cf-ray": "cb737deb83e6bc02",
+              "sb-request-id": "65148a896466e5f3"
+            }
+          },
+          {
+            "model": "google/gemini-3-flash-preview",
+            "since_turn_ms": 2565,
+            "status": 200,
+            "headers_ms": 969,
+            "quota": {},
+            "correlation_hash": {
+              "cf-ray": "c52f7d5a601dc402",
+              "sb-request-id": "e65d647971fd8292"
+            }
+          },
+          {
+            "model": "google/gemini-3-flash-preview",
+            "since_turn_ms": 3746,
+            "status": 200,
+            "headers_ms": 1281,
+            "quota": {},
+            "correlation_hash": {
+              "cf-ray": "6da9ea054aae443c",
+              "sb-request-id": "fd34afd46136bfd0"
+            }
+          }
+        ]
+      },
+      {
+        "case": "retomada",
+        "thread_hash": "8225cd8af3d6d4e0",
+        "first_text_ms": 1541,
+        "tool_calls": [],
+        "tool_results": [],
+        "finished_with_text": true,
+        "answer_chars": 17,
+        "human_turns": 2,
+        "reported_days": [
+          "45"
+        ],
+        "same_single_duration": false,
+        "observed_models": [
+          "google/gemini-3-flash-preview"
+        ],
+        "total_ms": 1554,
+        "provider_calls": [
+          {
+            "model": "google/gemini-3-flash-preview",
+            "since_turn_ms": 30,
+            "status": 200,
+            "headers_ms": 1509,
+            "quota": {},
+            "correlation_hash": {
+              "cf-ray": "02ab6d8cc7060313",
+              "sb-request-id": "6dcc09e0bf72f00f"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "browser_pull_request": "https://github.com/markanthony91/zerai-portfolio-playground/pull/32",
+  "browser": {
+    "browser": "151.0.7922.34",
+    "samples": [
+      {
+        "session": 1,
+        "turn": 1,
+        "firstMs": 1105,
+        "completeMs": 2106
+      },
+      {
+        "session": 1,
+        "turn": 2,
+        "firstMs": 1040,
+        "completeMs": 2041
+      },
+      {
+        "session": 1,
+        "turn": 3,
+        "firstMs": 1041,
+        "completeMs": 2049
+      },
+      {
+        "session": 1,
+        "turn": 4,
+        "firstMs": 1050,
+        "completeMs": 2054
+      },
+      {
+        "session": 2,
+        "turn": 1,
+        "firstMs": 1079,
+        "completeMs": 2080
+      },
+      {
+        "session": 2,
+        "turn": 2,
+        "firstMs": 1061,
+        "completeMs": 2045
+      },
+      {
+        "session": 2,
+        "turn": 3,
+        "firstMs": 1039,
+        "completeMs": 2039
+      },
+      {
+        "session": 2,
+        "turn": 4,
+        "firstMs": 1051,
+        "completeMs": 2045
+      },
+      {
+        "session": 3,
+        "turn": 1,
+        "firstMs": 1068,
+        "completeMs": 2068
+      },
+      {
+        "session": 3,
+        "turn": 2,
+        "firstMs": 1050,
+        "completeMs": 2048
+      },
+      {
+        "session": 3,
+        "turn": 3,
+        "firstMs": 1055,
+        "completeMs": 2055
+      },
+      {
+        "session": 3,
+        "turn": 4,
+        "firstMs": 1057,
+        "completeMs": 2057
+      }
+    ],
+    "method": "3 isolated consecutive contexts with a synthetic authenticated operator, 4 turns each; 1 s to first chunk, 2 s to full text; rendered reply in viewport at next animation frame"
+  },
+  "gateway_pull_request": "https://github.com/markanthony91/zerai-conversation-gateway/pull/13"
+}
