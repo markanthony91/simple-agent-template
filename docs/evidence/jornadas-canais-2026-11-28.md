@@ -44,6 +44,21 @@ No teste real do FastCollect, uma sessão gerou um disparo com um identificador 
 
 As três perguntas da Aurora chegaram pelo serviço de Playground ao Runtime publicado e ao Gemini. O primeiro fato correto apareceu no stream em 2,051 s para o prazo vigente, 1,323 s para o atendimento e 1,551 s para o prazo histórico. A leitura da página correta e uma chamada de modelo por pergunta foram verificadas em separado no mesmo artefato. A habilitação abrange somente o escopo 7. [Medições e fontes da Aurora](faq-publica-aurora.md)
 
+## Resposta interativa do WhatsApp real
+
+Em 28/11, o operador respondeu ao template já entregue do FastCollect, escopo 5, perguntando pelo horário de atendimento. Às 17h16min27,772s de Brasília, o Canais recebeu a entrada. A Meta marcou a entrega da primeira parte da resposta às 17h16min50s. O intervalo do webhook de entrada até a chegada do recibo de entrega ao Canais foi de **22,670 s**.
+
+| Etapa observada | Segundos |
+|---|---:|
+| Entrada no Canais até a gravação no Gateway | 0,031 |
+| Gateway até a admissão no Runtime, com a preparação da sessão | 0,384 |
+| Fila do Runtime | 0,052 |
+| Execução do agente | 18,785 |
+| Fim da execução até o aceite da primeira parte pela Meta | 1,137 |
+| Aceite da primeira parte até o recibo de entrega no Canais | 2,280 |
+
+O vínculo do escopo, o ID idempotente do turno e o recibo da primeira parte identificaram a mesma conversa nos bancos dos serviços. As dez passagens pelo nó do modelo somaram aproximadamente 15,261 s pelos intervalos entre checkpoints no processo hospedado. Esse número inclui o trabalho local do nó. Houve nove chamadas de conhecimento (duas de índice, duas de busca, uma leitura de seção, três leituras de página e uma listagem) e uma consulta ao relógio. Esses resultados justificam testar a leitura antecipada da FAQ pública na carteira com fonte publicada e comparação de respostas. Uma única conversa mede o percurso naquele horário. [Recurso de FAQ da Aurora](faq-publica-aurora.md)
+
 ## Interpretação dos resultados
 
 São previstos quatro turnos por participante, registrados no denominador do canal mesmo quando o participante interrompe sua jornada. A saída preserva turnos iniciados, respostas válidas, ausentes, percentual em até três segundos e p95 das respostas válidas. As janelas agrupam conclusões. Durante o ensaio, um arquivo adjacente com extensão `.partial` guarda o progresso. No reteste do PIX, o navegador também confere o valor, a forma de pagamento, o código de simulação e as instruções finais. Após encerrar cada jornada web, recarrega a mesma conversa e procura novamente o resumo completo. A recarga acontece depois da medição do primeiro conteúdo útil. O relatório informa quantos resumos permaneceram visíveis e quantos o Runtime persistiu. O código de saída 0 exige integridade e o objetivo de 95% nos dois canais. O código 1 indica falha funcional e o código 2 indica que pelo menos um canal ficou abaixo da meta de tempo.
