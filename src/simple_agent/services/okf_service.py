@@ -300,6 +300,23 @@ class OKFService(IndexNavigation):
         overrides: dict[str, str] | None = None,
         active_files: set[str] | None = None,
     ) -> str:
+        cleaned_scope, ranked = self.search_hits(query, scope, overrides, active_files)
+        matches = [text for _, _, _, text in ranked]
+
+        # Always include OKF_CANONICAL_SCOPE even when no matches
+        scope_marker = f"OKF_CANONICAL_SCOPE: {cleaned_scope or '<root>'}"
+        if matches:
+            return f"{scope_marker}\n\n" + "\n".join(matches)
+        else:
+            return f"{scope_marker}\n\nNo OKF matches found."
+
+    def search_hits(
+        self,
+        query: str,
+        scope: str = "",
+        overrides: dict[str, str] | None = None,
+        active_files: set[str] | None = None,
+    ) -> tuple[str, list[tuple[int, int, str, str]]]:
         query_tokens = self._search_tokens(query)
         if not query_tokens:
             raise ValueError("Search query cannot be empty")
@@ -335,14 +352,7 @@ class OKFService(IndexNavigation):
                 best_line = f"{relative}:{number}: {line}"
                 ranked.append((document_score, best_line_score, relative, best_line))
         ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
-        matches = [text for _, _, _, text in ranked[: self.max_results]]
-
-        # Always include OKF_CANONICAL_SCOPE even when no matches
-        scope_marker = f"OKF_CANONICAL_SCOPE: {cleaned_scope or '<root>'}"
-        if matches:
-            return f"{scope_marker}\n\n" + "\n".join(matches)
-        else:
-            return f"{scope_marker}\n\nNo OKF matches found."
+        return cleaned_scope, ranked[: self.max_results]
 
     def _search_documents(self, query_tokens, scope, overrides, active_files):
         for relative in self.list_files(overrides, active_files).splitlines():

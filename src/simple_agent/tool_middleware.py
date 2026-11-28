@@ -33,6 +33,7 @@ from simple_agent.services.portfolio_okf import (
     configured as portfolio_okf_configured,
 )
 from simple_agent.services.identity_policy import instructions, policy_for
+from simple_agent.services.public_faq import FAQ_INSTRUCTION, public_faq_reads
 from simple_agent.services.response_audit import audit_response
 from langgraph.config import get_config
 from simple_agent.runtime_settings import LLMSettings
@@ -738,7 +739,17 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 not unbound or getattr(tool, "name", None) not in UNBOUND_BLOCKED_TOOLS
             )
         ]
+        evidence = public_faq_reads(
+            request.messages, session, {tool.name for tool in tools}
+        )
+        if evidence:
+            content = (
+                content + FAQ_INSTRUCTION
+                if isinstance(content, str)
+                else [*content, {"type": "text", "text": FAQ_INSTRUCTION}]
+            )
         return request.override(
+            **({"messages": [*request.messages, *evidence]} if evidence else {}),
             tools=tools,
             system_message=message.model_copy(update={"content": content}),
             model_settings={

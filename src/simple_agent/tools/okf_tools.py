@@ -20,6 +20,10 @@ store = PersistentOKFStore()
 
 def _service(runtime):
     state = SessionStore().read(thread_id(runtime))
+    return scoped_service(state)
+
+
+def scoped_service(state):
     snapshot = state.get("snapshot_id")
     if not snapshot:
         raise FileNotFoundError(
