@@ -54,6 +54,7 @@ const peaks = {
   connections: 0,
 };
 let providerParts = 0;
+let webPixAfterReload = 0;
 const meta = {
   async send(route, input, part) {
     const providerId = "wamid.lab." + randomUUID();
@@ -158,6 +159,10 @@ async function journey(i, start) {
         window: Math.floor((performance.now() - start) / 300000),
       });
       turn++;
+    }
+    if (browser) {
+      await browser.verifyPixHistory();
+      webPixAfterReload++;
     }
   } catch (e) {
     errors.push({ channel, turn, error: e.message.slice(0, 220) });
@@ -297,6 +302,7 @@ try {
         turns_expected: c.users * 4,
         elapsed_seconds: (performance.now() - start) / 1000,
         channels: counts,
+        web_pix_visible_after_reload: webPixAfterReload,
         gateway_states: states,
         receipts: receiptCounts,
         peaks,

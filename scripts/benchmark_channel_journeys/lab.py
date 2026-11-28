@@ -265,6 +265,17 @@ def main():
                         "SELECT status,count(*) FROM langgraph.oss_runs GROUP BY status"
                     )
                 )
+                web = db.execute(
+                    """SELECT count(*),
+                              count(*) FILTER (WHERE result->'messages'->-1->>'content' ILIKE '%Resumo da sua negociação%')
+                       FROM langgraph.oss_runs
+                       WHERE queue_channel = 'web' AND status = 'succeeded'
+                         AND input::text ILIKE '%confirmo o pagamento%'"""
+                ).fetchone()
+                report["web_backend_observation"] = {
+                    "summary_requests_succeeded": web[0],
+                    "results_with_summary": web[1],
+                }
                 report["simulated_agreements"], report["sessions_with_agreement"] = (
                     db.execute(
                         "SELECT count(*),count(DISTINCT origin_session_id) FROM runtime.payment_agreements"
@@ -274,6 +285,8 @@ def main():
             if (
                 report["sessions_with_agreement"] != args.users
                 or report["simulated_agreements"] != args.users
+                or web[0] != web[1]
+                or report["web_pix_visible_after_reload"] != web[0]
                 or report["runtime_states"].get("succeeded", 0)
                 != sum(report["runtime_states"].values())
             ):
