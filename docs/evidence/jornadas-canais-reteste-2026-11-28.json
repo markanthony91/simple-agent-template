@@ -1,0 +1,306 @@
+{
+  "complete": true,
+  "conversations": 1000,
+  "turns_expected": 4000,
+  "elapsed_seconds": 3607.4430173719998,
+  "channels": {
+    "web": {
+      "planned": 400,
+      "started": 400,
+      "missing": 0,
+      "timely_percentage": 100,
+      "meets_3s": true,
+      "answered": 400,
+      "within_3s": 400,
+      "p95_ms": 2294,
+      "windows": [
+        {
+          "window": 0,
+          "answered": 36,
+          "within_3s": 36,
+          "p95_ms": 2356
+        },
+        {
+          "window": 1,
+          "answered": 32,
+          "within_3s": 32,
+          "p95_ms": 2288
+        },
+        {
+          "window": 2,
+          "answered": 32,
+          "within_3s": 32,
+          "p95_ms": 2294
+        },
+        {
+          "window": 3,
+          "answered": 35,
+          "within_3s": 35,
+          "p95_ms": 2268
+        },
+        {
+          "window": 4,
+          "answered": 33,
+          "within_3s": 33,
+          "p95_ms": 2313
+        },
+        {
+          "window": 5,
+          "answered": 32,
+          "within_3s": 32,
+          "p95_ms": 2289
+        },
+        {
+          "window": 6,
+          "answered": 36,
+          "within_3s": 36,
+          "p95_ms": 2331
+        },
+        {
+          "window": 7,
+          "answered": 32,
+          "within_3s": 32,
+          "p95_ms": 2258
+        },
+        {
+          "window": 8,
+          "answered": 32,
+          "within_3s": 32,
+          "p95_ms": 2249
+        },
+        {
+          "window": 9,
+          "answered": 35,
+          "within_3s": 35,
+          "p95_ms": 2288
+        },
+        {
+          "window": 10,
+          "answered": 33,
+          "within_3s": 33,
+          "p95_ms": 2277
+        },
+        {
+          "window": 11,
+          "answered": 32,
+          "within_3s": 32,
+          "p95_ms": 2301
+        }
+      ],
+      "by_turn": [
+        {
+          "answered": 100,
+          "within_3s": 100,
+          "p95_ms": 1255
+        },
+        {
+          "answered": 100,
+          "within_3s": 100,
+          "p95_ms": 2275
+        },
+        {
+          "answered": 100,
+          "within_3s": 100,
+          "p95_ms": 2288
+        },
+        {
+          "answered": 100,
+          "within_3s": 100,
+          "p95_ms": 2342
+        }
+      ]
+    },
+    "whatsapp": {
+      "planned": 3600,
+      "started": 3600,
+      "missing": 0,
+      "timely_percentage": 98.61111111111111,
+      "meets_3s": true,
+      "answered": 3600,
+      "within_3s": 3550,
+      "p95_ms": 2829,
+      "windows": [
+        {
+          "window": 0,
+          "answered": 293,
+          "within_3s": 277,
+          "p95_ms": 3027
+        },
+        {
+          "window": 1,
+          "answered": 301,
+          "within_3s": 299,
+          "p95_ms": 2813
+        },
+        {
+          "window": 2,
+          "answered": 301,
+          "within_3s": 299,
+          "p95_ms": 2823
+        },
+        {
+          "window": 3,
+          "answered": 299,
+          "within_3s": 298,
+          "p95_ms": 2817
+        },
+        {
+          "window": 4,
+          "answered": 300,
+          "within_3s": 295,
+          "p95_ms": 2835
+        },
+        {
+          "window": 5,
+          "answered": 301,
+          "within_3s": 298,
+          "p95_ms": 2828
+        },
+        {
+          "window": 6,
+          "answered": 298,
+          "within_3s": 294,
+          "p95_ms": 2829
+        },
+        {
+          "window": 7,
+          "answered": 301,
+          "within_3s": 300,
+          "p95_ms": 2814
+        },
+        {
+          "window": 8,
+          "answered": 301,
+          "within_3s": 298,
+          "p95_ms": 2817
+        },
+        {
+          "window": 9,
+          "answered": 299,
+          "within_3s": 298,
+          "p95_ms": 2804
+        },
+        {
+          "window": 10,
+          "answered": 300,
+          "within_3s": 293,
+          "p95_ms": 2839
+        },
+        {
+          "window": 11,
+          "answered": 301,
+          "within_3s": 296,
+          "p95_ms": 2854
+        },
+        {
+          "window": 12,
+          "answered": 5,
+          "within_3s": 5,
+          "p95_ms": 2837
+        }
+      ],
+      "by_turn": [
+        {
+          "answered": 900,
+          "within_3s": 900,
+          "p95_ms": 1843
+        },
+        {
+          "answered": 900,
+          "within_3s": 888,
+          "p95_ms": 2841
+        },
+        {
+          "answered": 900,
+          "within_3s": 893,
+          "p95_ms": 2825
+        },
+        {
+          "answered": 900,
+          "within_3s": 869,
+          "p95_ms": 2864
+        }
+      ]
+    }
+  },
+  "gateway_states": [
+    {
+      "status": "accepted",
+      "count": 3600
+    }
+  ],
+  "web_pix_visible_after_reload": 100,
+  "receipts": {
+    "expected": 3600,
+    "recorded": 3600,
+    "matched": 3600,
+    "unmatched": 0
+  },
+  "peaks": {
+    "gateway_pending": 1,
+    "runtime_queued": 2,
+    "runtime_running": 3,
+    "connections": 25
+  },
+  "model_seconds_per_inference": 1.0,
+  "stagger_seconds": 3600,
+  "model_calls": {
+    "text": 3000,
+    "okf_read": 2000,
+    "verify_and_get_customer": 1000,
+    "generate_payment_offer": 1000
+  },
+  "runtime_states": {
+    "succeeded": 7600
+  },
+  "simulated_agreements": 1000,
+  "sessions_with_agreement": 1000,
+  "web_backend_observation": {
+    "summary_requests_succeeded": 100,
+    "results_with_summary": 100
+  },
+  "errors_by_channel_and_turn": {},
+  "observed_checkpoint_uuid_reversals": 682,
+  "aurora_service_canary": {
+    "at": "2026-11-28T20:21:15.491Z",
+    "scope": 7,
+    "graph": "agent",
+    "mode": "canary",
+    "turns": [
+      {
+        "case": "prazo vigente",
+        "runtime_complete_ms": 2820,
+        "same_reply": true,
+        "correct_fact": true,
+        "both_questions_preserved": true,
+        "same_head": true
+      },
+      {
+        "case": "horário de atendimento",
+        "runtime_complete_ms": 1810,
+        "same_reply": true,
+        "correct_fact": true,
+        "both_questions_preserved": true,
+        "same_head": true
+      }
+    ]
+  },
+  "fastcollect_real_turn": {
+    "scope": 5,
+    "seconds": {
+      "ingress_to_gateway": 0.031,
+      "gateway_to_runtime_including_session_prep": 0.384,
+      "runtime_queue": 0.052,
+      "runtime_exec": 18.785,
+      "runtime_to_provider_accepted": 1.137,
+      "provider_accepted_to_receipt_at_channels": 2.28,
+      "ingress_to_receipt_at_channels": 22.67
+    },
+    "runtime_status": "succeeded",
+    "receipt_status": "delivered",
+    "model_graph_steps": 10,
+    "model_graph_seconds": 15.261,
+    "knowledge_tool_calls": 9,
+    "clock_tool_calls": 1
+  }
+}

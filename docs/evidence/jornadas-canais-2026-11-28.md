@@ -36,6 +36,19 @@ Como referência para uma chegada concentrada, um ensaio anterior com 1.000 pedi
 
 Em seguida, 16 novas jornadas usaram o mesmo modelo sintético e duas carteiras, com oito jornadas por configuração de `hideToolCalls`. Com os detalhes de ferramentas à mostra, 28 de 32 turnos exibiram o conteúdo em até 3 s. Cinco de oito resumos PIX cumpriram esse prazo. Um resumo ainda estava ausente do DOM ao fim de 30 s. Com os detalhes ocultos, todos os 32 turnos cumpriram o prazo, incluindo os oito resumos. A amostra indica onde investigar o streaming e a renderização. Para confirmar o efeito em carga, o próximo teste deve repetir a hora com a correção no Playground e o mesmo perfil de tráfego.
 
+## Reteste com as correções publicadas
+
+O ensaio repetiu as 1.000 jornadas, com a mesma distribuição em uma hora, 900 conversas de WhatsApp e 100 de Playground. Ambas as réplicas começaram aquecidas, com quatro executores cada. Cada inferência simulada levou um segundo. No Playground, os detalhes das ferramentas ficaram abertos. A correção da rolagem e a ordenação dos checkpoints foram exercitadas juntas. [Correção do Playground](https://github.com/markanthony91/zerai-portfolio-playground/pull/33) · [Correção do Runtime](https://github.com/markanthony91/simple-agent-template/pull/106)
+
+| Canal | Respostas válidas / previstas | Em até 3 s | p95 das respostas válidas |
+|---|---:|---:|---:|
+| Playground no Chromium | 400/400 | 400 (100,00%) | 2,294 s |
+| WhatsApp com Meta simulada | 3600/3600 | 3550 (98,61%) | 2,829 s |
+
+O banco confirmou 100/100 resumos PIX web. O navegador encontrou 100 resumos completos após a recarga. O Gateway conciliou 3600/3600 recibos. O Runtime gravou 1000 acordos sintéticos em 1000 sessões distintas. Na amostragem, pelo menos 682 checkpoints filhos receberam um UUID menor que o do pai. A consulta de histórico usa a ordem de gravação no PostgreSQL. [Contagens, filas e percentis por turno](jornadas-canais-reteste-2026-11-28.json)
+
+O Playground 0.11.1 e o Runtime 0.21.1 foram publicados no Railway. A ordenação do Runtime usada na hora tem a mesma árvore sintática Python da publicada. A imagem publicada verifica também a presença da coluna de compatibilidade histórica ao iniciar o executor sob demanda. Um teste separado partiu do serviço de Playground hospedado e fez duas perguntas com Gemini na mesma conversa do escopo 7. O prazo vigente e o horário do chat foram respondidos em 2,820 s e 1,810 s até a resposta completa. O estado e as consultas de histórico com limites de 1 e 10 devolveram a mesma resposta e o mesmo checkpoint. O ensaio do navegador usou Chromium local. A sessão hospedada de operador disponível para o teste exigiu um novo login.
+
 ## Verificações publicadas
 
 A recuperação do Gateway 0.9.0 passou por cinco interrupções com PostgreSQL 17. A suíte exercitou a queda depois da submissão ao provedor e antes da gravação do aceite. O recibo correspondente desbloqueou a continuidade sem duplicar o envio. O Runtime fornece uma execução persistente por chave nas chamadas de espera pela mesma conversa. O Canais 0.95.0 persiste recibos antes do encaminhamento e conserva separadamente aceite, entrega e leitura. [Gateway](https://github.com/markanthony91/zerai-conversation-gateway/pull/14) · [Runtime](https://github.com/markanthony91/simple-agent-template/pull/99) · [Canais](https://github.com/markanthony91/zerai-channel-console/pull/246)
@@ -44,9 +57,28 @@ No teste real do FastCollect, uma sessão gerou um disparo com um identificador 
 
 As três perguntas da Aurora chegaram pelo serviço de Playground ao Runtime publicado e ao Gemini. O primeiro fato correto apareceu no stream em 2,051 s para o prazo vigente, 1,323 s para o atendimento e 1,551 s para o prazo histórico. A leitura da página correta e uma chamada de modelo por pergunta foram verificadas em separado no mesmo artefato. A habilitação abrange somente o escopo 7. [Medições e fontes da Aurora](faq-publica-aurora.md)
 
+## Resposta interativa do WhatsApp real
+
+Em 28/11, o operador respondeu ao template já entregue do FastCollect, escopo 5, perguntando pelo horário de atendimento. Às 17h16min27,772s de Brasília, o Canais recebeu a entrada. A Meta marcou a entrega da primeira parte da resposta às 17h16min50s. O intervalo do webhook de entrada até a chegada do recibo de entrega ao Canais foi de **22,670 s**.
+
+| Etapa observada | Segundos |
+|---|---:|
+| Entrada no Canais até a gravação no Gateway | 0,031 |
+| Gateway até a admissão no Runtime, com a preparação da sessão | 0,384 |
+| Fila do Runtime | 0,052 |
+| Execução do agente | 18,785 |
+| Fim da execução até o aceite da primeira parte pela Meta | 1,137 |
+| Aceite da primeira parte até o recibo de entrega no Canais | 2,280 |
+
+O vínculo do escopo, o ID idempotente do turno e o recibo da primeira parte identificaram a mesma conversa nos bancos dos serviços. As dez passagens pelo nó do modelo somaram aproximadamente 15,261 s pelos intervalos entre checkpoints no processo hospedado. Esse número inclui o trabalho local do nó. Houve nove chamadas de conhecimento (duas de índice, duas de busca, uma leitura de seção, três leituras de página e uma listagem) e uma consulta ao relógio. Uma única conversa mede o percurso naquele horário. [Recurso de FAQ da Aurora](faq-publica-aurora.md)
+
+O OKF Service confirmou que a release ativa do escopo 5 correspondia ao snapshot dessa conversa. O snapshot expôs 330 arquivos para as ferramentas, 314 em `GLOBAL/` e 16 em `COMPANIES/fastpay/INSTITUTIONS/will-bank/CARTAO_DE_CREDITO/`. Nenhum dos 330 documentos menciona a marca FastCollect. A seção sobre horário em `GLOBAL/12_JURIDICO_E_RECLAMACOES/ouvidoria.md` deixa o dado a definir pela operação. As ocorrências de 24 horas nos documentos institucionais são sobre validade de pagamento. A busca na base disponível ao agente não encontrou um horário de atendimento confirmado da FastCollect.
+
+Na resposta real, a assistente pediu nome e três dígitos do CPF e sugeriu que conseguiria consultar horários depois da identificação. Para essa pergunta pública, a resposta esperada é explicitar que o horário ainda não foi informado. A recomendação é homologar também o caso de informação ausente, com busca limitada e escopo correto. A antecipação de FAQ só resolve o caso positivo quando existe fonte aplicável publicada.
+
 ## Interpretação dos resultados
 
-São previstos quatro turnos por participante, registrados no denominador do canal mesmo quando o participante interrompe sua jornada. A saída preserva turnos iniciados, respostas válidas, ausentes, percentual em até três segundos e p95 das respostas válidas. As janelas agrupam conclusões. Durante o ensaio, um arquivo adjacente com extensão `.partial` guarda o progresso. O código de saída 0 exige integridade e o objetivo de 95% nos dois canais. O código 1 indica falha funcional e o código 2 indica que pelo menos um canal ficou abaixo da meta de tempo.
+São previstos quatro turnos por participante, registrados no denominador do canal mesmo quando o participante interrompe sua jornada. A saída preserva turnos iniciados, respostas válidas, ausentes, percentual em até três segundos e p95 das respostas válidas. As janelas agrupam conclusões. Durante o ensaio, um arquivo adjacente com extensão `.partial` guarda o progresso. No reteste do PIX, o navegador também confere o valor, a forma de pagamento, o código de simulação e as instruções finais. Após encerrar cada jornada web, recarrega a mesma conversa e procura novamente o resumo completo. A recarga acontece depois da medição do primeiro conteúdo útil. O relatório informa quantos resumos permaneceram visíveis e quantos o Runtime persistiu. O código de saída 0 exige integridade e o objetivo de 95% nos dois canais. O código 1 indica falha funcional e o código 2 indica que pelo menos um canal ficou abaixo da meta de tempo.
 
 Na primeira execução longa, havia durações negativas ao cruzar horários de parede do banco e do webhook. A execução foi interrompida e seus percentis foram descartados. O gerador passou a usar o relógio monotônico para o intervalo completo do WhatsApp. O horário UTC de cada recibo continua no registro operacional.
 
