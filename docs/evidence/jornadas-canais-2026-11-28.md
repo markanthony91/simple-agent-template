@@ -57,7 +57,11 @@ Em 28/11, o operador respondeu ao template já entregue do FastCollect, escopo 5
 | Fim da execução até o aceite da primeira parte pela Meta | 1,137 |
 | Aceite da primeira parte até o recibo de entrega no Canais | 2,280 |
 
-O vínculo do escopo, o ID idempotente do turno e o recibo da primeira parte identificaram a mesma conversa nos bancos dos serviços. As dez passagens pelo nó do modelo somaram aproximadamente 15,261 s pelos intervalos entre checkpoints no processo hospedado. Esse número inclui o trabalho local do nó. Houve nove chamadas de conhecimento (duas de índice, duas de busca, uma leitura de seção, três leituras de página e uma listagem) e uma consulta ao relógio. Esses resultados justificam testar a leitura antecipada da FAQ pública na carteira com fonte publicada e comparação de respostas. Uma única conversa mede o percurso naquele horário. [Recurso de FAQ da Aurora](faq-publica-aurora.md)
+O vínculo do escopo, o ID idempotente do turno e o recibo da primeira parte identificaram a mesma conversa nos bancos dos serviços. As dez passagens pelo nó do modelo somaram aproximadamente 15,261 s pelos intervalos entre checkpoints no processo hospedado. Esse número inclui o trabalho local do nó. Houve nove chamadas de conhecimento (duas de índice, duas de busca, uma leitura de seção, três leituras de página e uma listagem) e uma consulta ao relógio. Uma única conversa mede o percurso naquele horário. [Recurso de FAQ da Aurora](faq-publica-aurora.md)
+
+O snapshot da própria sessão expôs 330 arquivos para as ferramentas, 314 em `GLOBAL/` e 16 em `COMPANIES/fastpay/INSTITUTIONS/will-bank/CARTAO_DE_CREDITO/`. Nenhum dos 330 documentos menciona a marca FastCollect. A seção sobre horário em `GLOBAL/12_JURIDICO_E_RECLAMACOES/ouvidoria.md` deixa o dado a definir pela operação. As ocorrências de 24 horas nos documentos institucionais são sobre validade de pagamento. A busca na base disponível ao agente não encontrou um horário de atendimento confirmado da FastCollect.
+
+Na resposta real, a assistente pediu nome e três dígitos do CPF e sugeriu que conseguiria consultar horários depois da identificação. Para essa pergunta pública, a resposta esperada é explicitar que o horário ainda não foi informado. A recomendação é homologar também o caso de informação ausente, com busca limitada e escopo correto. A antecipação de FAQ só resolve o caso positivo quando existe fonte aplicável publicada.
 
 ## Interpretação dos resultados
 
