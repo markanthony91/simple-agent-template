@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.0)
+# Agent Runtime — OKF simulator (0.22.1)
+
+## 0.22.1 — continuidade após uma condição recusada
+
+Quando o cliente pede para prosseguir com a mesma condição recusada, o Runtime
+pede uma nova condição para consultar. O cliente pode indicar outro meio de
+pagamento, solicitar nova simulação ou mudar de assunto.
 
 ## 0.22.0 — simulação e aceite do acordo
 

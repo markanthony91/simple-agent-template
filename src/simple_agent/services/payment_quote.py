@@ -72,8 +72,8 @@ def preview(offer: dict, method: str) -> str:
     )
 
 
-def acceptance(content):
-    """Recognize a standalone answer in WhatsApp text or a web chat text block."""
+def reply_text(content) -> str:
+    """Use only text from the user, including the web chat block format."""
     if isinstance(content, list):
         if not all(
             isinstance(v, dict)
@@ -81,14 +81,37 @@ def acceptance(content):
             and isinstance(v.get("text"), str)
             for v in content
         ):
-            return None
+            return ""
         content = " ".join(v["text"] for v in content)
-    if not isinstance(content, str):
-        return None
+    return " ".join(content.casefold().split()) if isinstance(content, str) else ""
+
+
+def acceptance(text):
     return re.fullmatch(
         r"(?:sim[, ]+)?(?:confirmo|aceito)(?P<subject> (?:o|este|esse) acordo| (?:a|esta|essa) proposta)?[.!]?",
-        " ".join(content.casefold().split()),
+        text,
     )
+
+
+# A new subject, payment method or number must return to the normal conversation.
+_CONTINUATION_WORDS = frozenset(
+    """a agora ainda as assim com como da de desse dessa desses dessas do e ele ela
+    em entao essa esse essas esses esta este eu isso isto me minha minhas mesmo mesma
+    mesmos mesmas meu na nessa nesse nessas nesses no o os ou outra outras outro outros
+    para por pra qual quais que se sem so um uma voce
+    aceito acordo alternativa alternativas certo condicao condicoes confirmo continua
+    continuar continue consigo consegue dar dizendo entendi fazer fecha fechar fica forma
+    frente ha ir jeito negociacao ok opcao opcoes passo pode podemos poderia posso
+    precisa preciso propoe proposta prosseguir proximo proximos quero
+    resolvemos resolver resolvo segue seguimos seguir seria sim solucoes solucao sao tem
+    temos termos tudo vai vamos""".split()
+)
+
+
+def resumes_refusal(text: str) -> bool:
+    """A short reply made only of references to the refused proposal adds no new terms."""
+    words = re.findall(r"[^\W_]+", text)
+    return bool(words) and _CONTINUATION_WORDS.issuperset(words)
 
 
 def confirmed_quote(messages, message_id, pending) -> bool:
@@ -101,7 +124,7 @@ def confirmed_quote(messages, message_id, pending) -> bool:
     if (
         latest is None
         or latest.id != message_id
-        or not acceptance(latest.content)
+        or not acceptance(reply_text(latest.content))
         or shown is None
         or shown.type != "ai"
     ):
