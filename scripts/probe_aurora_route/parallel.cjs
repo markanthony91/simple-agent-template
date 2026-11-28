@@ -45,16 +45,17 @@ async function main() {
     mode: MODE,
   };
   if (MODE === "preflight") return out;
-  assert.equal(MODE, "canary");
+  assert(["canary","burst-canary"].includes(MODE));
+  const size = MODE === "burst-canary" ? 8 : 4;
   const sessions = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < size; i++) {
     const t = await (await request("/threads", { metadata: meta })).json();
     assert(uuid.test(t.thread_id));
     assert.equal(t.metadata.assistant_id, aid);
     assert.equal(t.metadata.zerai_scope_id, "7");
     sessions.push(t.thread_id);
   }
-  assert.equal(new Set(sessions).size, 4);
+  assert.equal(new Set(sessions).size, size);
   const baseline = performance.now();
   async function turn(thread) {
     const started = performance.now();

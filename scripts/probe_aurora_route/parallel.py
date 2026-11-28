@@ -23,7 +23,8 @@ WITH probes AS (
   SELECT * FROM jsonb_to_recordset(%s::jsonb)
     AS p(ordinal int,thread uuid, run uuid, first_text_ms int)
 ), measured AS (
-  SELECT p.ordinal,r.run_id,p.first_text_ms,r.status,r.created_at,r.started_at,r.updated_at
+  SELECT p.ordinal,r.run_id,p.first_text_ms,r.status,r.created_at,r.started_at,r.updated_at,
+         to_jsonb(r)->>'executor_service' AS executor_service
   FROM probes p
   JOIN langgraph.oss_runs r ON r.run_id=p.run AND r.thread_id=p.thread
   JOIN langgraph.oss_threads t ON t.thread_id=p.thread
@@ -42,6 +43,7 @@ WITH probes AS (
 SELECT (SELECT count(*) FROM measured) AS matched, count(*) AS terminal,
        count(*) FILTER (WHERE status='succeeded') AS succeeded,
        max(active_at_start) AS peak_overlap,
+       count(DISTINCT executor_service) AS serving_services,
        round(greatest(0,extract(epoch FROM min(updated_at)-max(started_at))*1000)::numeric,1)::float AS common_overlap_ms,
        round((percentile_cont(.95) WITHIN GROUP (ORDER BY queue_ms))::numeric,1)::float AS queue_p95_ms,
        round((percentile_cont(.95) WITHIN GROUP (ORDER BY first_text_ms))::numeric,1)::float AS sse_first_text_p95_ms,
@@ -90,6 +92,8 @@ def main(mode):
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) == 2 else "preflight"
-    if mode not in {"preflight", "canary"}:
-        raise SystemExit("Use preflight (read only) or canary (four live turns)")
+    if mode not in {"preflight", "canary", "burst-canary"}:
+        raise SystemExit(
+            "Use preflight (read only) or canary / burst-canary (four / eight live turns)"
+        )
     main(mode)

@@ -52,6 +52,7 @@ from simple_agent.managed_graph import graph as agent_graph
 from simple_agent.llm_control_plane import resolve_routes
 from simple_agent.raw_compiler_graph import graph as raw_graph
 from simple_agent.tools.payment_tools import send_voice_demo_email
+from simple_agent.services import replica_storage
 from simple_agent.services.postgres_session_store import PostgresSessionStore
 from simple_agent.services.schema_lock import acquire_bootstrap_lock
 from simple_agent.services.portfolio_okf import (
@@ -298,10 +299,20 @@ def _state(db, thread_id):
 def _setup():
     if os.getenv("SESSION_BACKEND") != "postgres":
         raise RuntimeError("postgres_backend_required")
-    if len(os.getenv("OSS_RUNTIME_API_TOKEN", "")) < 32:
+    if (
+        not replica_storage.worker_only()
+        and len(os.getenv("OSS_RUNTIME_API_TOKEN", "")) < 32
+    ):
         raise RuntimeError("oss_runtime_token_required")
     if os.getenv("LANGGRAPH_STRICT_MSGPACK") != "true":
         raise RuntimeError("strict_serialization_required")
+    if replica_storage.worker_only():
+        # Only the volume owner migrates. Waking during a campaign must not take DDL locks.
+        with _dedicated_db() as db:
+            db.execute(
+                "SELECT admission_seq,queue_channel,executor_service FROM langgraph.oss_runs LIMIT 0"
+            )
+        return
     with _dedicated_db() as db:
         acquire_bootstrap_lock(db)
         db.execute("CREATE SCHEMA IF NOT EXISTS langgraph")
@@ -398,6 +409,14 @@ def _setup():
         db.execute("""CREATE INDEX IF NOT EXISTS oss_runs_admission_idx
                       ON langgraph.oss_runs(COALESCE(admission_seq,0),created_at,run_id)
                       WHERE status='queued'""")
+        db.execute("""ALTER TABLE langgraph.oss_runs
+                         ADD COLUMN IF NOT EXISTS queue_channel text NOT NULL DEFAULT 'web',
+                         ADD COLUMN IF NOT EXISTS queue_scope text,
+                         ADD COLUMN IF NOT EXISTS executor_service text""")
+        db.execute("""CREATE TABLE IF NOT EXISTS langgraph.oss_queue_turns (
+                         channel text NOT NULL, scope text NOT NULL,
+                         last_claim bigint NOT NULL, PRIMARY KEY(channel, scope))""")
+        db.execute("CREATE SEQUENCE IF NOT EXISTS langgraph.oss_claim_seq")
         PostgresSaver(db).setup()
 
 
@@ -410,6 +429,8 @@ async def info(_request):
     def ready():
         with _db(connect_timeout=2) as db:
             db.execute("SELECT 1")
+        if replica_storage.worker_only():
+            replica_storage.check_origin()
         if _redis_enabled():
             client = _redis()
             try:
@@ -419,9 +440,17 @@ async def info(_request):
 
     try:
         await run_in_threadpool(ready)
-    except (psycopg.Error, redis.RedisError, OSError):
+    except (psycopg.Error, redis.RedisError, OSError, ValueError):
         return _response({"detail": "dependency_unavailable"}, 503)
-    return _response({"graphs": list(GRAPHS), "version": "oss-canary"})
+    worker = replica_storage.worker_only()
+    return _response(
+        {
+            "graphs": ["agent"] if worker else list(GRAPHS),
+            "version": "oss-canary",
+            "role": "worker" if worker else "api",
+            "shared_storage": worker,
+        }
+    )
 
 
 async def assistant_get(request):
@@ -906,6 +935,8 @@ def _run(assistant_id, input_value, thread_id=None, stream=False, *, connection=
         if not assistant:
             raise ValueError("assistant_not_found")
         graph_id = assistant["graph_id"]
+        if replica_storage.worker_only() and graph_id != "agent":
+            raise PermissionError("worker_graph_forbidden")
         if thread_id:
             thread = _thread(db, thread_id)
             if not thread:
@@ -984,9 +1015,26 @@ def _enqueue_run(run_id, assistant_id, input_value, thread_id, client):
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 3))", (thread_id,)
             )
         db.execute(
-            """INSERT INTO langgraph.oss_runs(run_id,thread_id,assistant_id,input,created_at,admission_seq)
-               VALUES (%s,%s,%s,%s,clock_timestamp(),nextval('langgraph.oss_run_admission_seq'))""",
-            (run_id, thread_id, assistant_id, Jsonb(input_value)),
+            """INSERT INTO langgraph.oss_runs(run_id,thread_id,assistant_id,input,created_at,admission_seq,
+                                              queue_channel,queue_scope)
+               SELECT %s,%s,%s,%s,clock_timestamp(),nextval('langgraph.oss_run_admission_seq'),
+                      CASE WHEN %s THEN 'whatsapp'
+                           WHEN %s THEN 'system'
+                           WHEN (SELECT metadata->>'channel' FROM langgraph.oss_threads
+                                 WHERE thread_id=%s)='whatsapp' THEN 'whatsapp' ELSE 'web' END,
+                      (SELECT record #>> '{context,portfolio_context,scope_id}'
+                       FROM langgraph.legacy_assistants WHERE assistant_id::text=%s)""",
+            (
+                run_id,
+                thread_id,
+                assistant_id,
+                Jsonb(input_value),
+                assistant_id == "okf_admin"
+                and input_value.get("operation") == "ensure_whatsapp_session",
+                assistant_id in {"raw_compiler", "okf_admin"},
+                thread_id,
+                assistant_id,
+            ),
         )
     # The queue contains only wake-up signals. PostgreSQL owns the run input.
     try:
@@ -1020,10 +1068,30 @@ def _expire_runs():
 
 def _claim_run(db, assistant_ids=None):
     with db.transaction():
+        fair = os.getenv("OSS_RUNTIME_FAIR_QUEUE_ENABLED") == "true"
+        joins, priority = "", ""
+        if fair:
+            # Serialize the small scheduling decision across replicas, never the execution.
+            db.execute("SELECT pg_advisory_xact_lock(710432, 1)")
+            joins = """
+                LEFT JOIN (SELECT queue_channel, count(*) n FROM langgraph.oss_runs
+                           WHERE status='running' GROUP BY 1) c ON c.queue_channel=q.queue_channel
+                LEFT JOIN (SELECT queue_channel, coalesce(queue_scope,assistant_id) scope, count(*) n
+                           FROM langgraph.oss_runs WHERE status='running' GROUP BY 1,2) p
+                       ON p.queue_channel=q.queue_channel AND p.scope=coalesce(q.queue_scope,q.assistant_id)
+                LEFT JOIN langgraph.oss_queue_turns ct ON ct.channel=q.queue_channel AND ct.scope=''
+                LEFT JOIN langgraph.oss_queue_turns pt ON pt.channel=q.queue_channel
+                       AND pt.scope=coalesce(q.queue_scope,q.assistant_id)
+            """
+            priority = "coalesce(c.n,0),coalesce(ct.last_claim,0),coalesce(p.n,0),coalesce(pt.last_claim,0),"
         row = db.execute(
-            """SELECT run_id::text,thread_id::text,assistant_id,input
-               FROM langgraph.oss_runs AS q WHERE q.status='queued'
+            f"""SELECT q.run_id::text,q.thread_id::text,q.assistant_id,q.input,
+                       q.queue_channel,coalesce(q.queue_scope,q.assistant_id) AS queue_scope
+               FROM langgraph.oss_runs AS q {joins} WHERE q.status='queued'
                  AND (%s::text[] IS NULL OR q.assistant_id=ANY(%s::text[]))
+                 AND (NOT %s OR q.assistant_id='agent' OR EXISTS (
+                     SELECT 1 FROM langgraph.legacy_assistants a
+                     WHERE a.assistant_id::text=q.assistant_id AND a.graph_id='agent'))
                  AND NOT EXISTS (
                      SELECT 1 FROM langgraph.oss_runs AS earlier
                      WHERE earlier.thread_id=q.thread_id
@@ -1032,21 +1100,33 @@ def _claim_run(db, assistant_ids=None):
                              (COALESCE(earlier.admission_seq,0),earlier.created_at,earlier.run_id)
                               < (COALESCE(q.admission_seq,0),q.created_at,q.run_id)))
                  )
-               ORDER BY COALESCE(q.admission_seq,0),q.created_at,q.run_id
+               ORDER BY {priority} COALESCE(q.admission_seq,0),q.created_at,q.run_id
                FOR UPDATE OF q SKIP LOCKED LIMIT 1""",
-            (assistant_ids, assistant_ids),
+            (assistant_ids, assistant_ids, replica_storage.worker_only()),
         ).fetchone()
         if row:
+            if fair:
+                db.execute(
+                    """INSERT INTO langgraph.oss_queue_turns AS t(channel,scope,last_claim)
+                              SELECT %s,s,nextval('langgraph.oss_claim_seq')
+                              FROM unnest(ARRAY['',%s]::text[]) s
+                              ON CONFLICT(channel,scope) DO UPDATE SET last_claim=excluded.last_claim""",
+                    (row["queue_channel"], row["queue_scope"]),
+                )
             # The checkpoint connection owns execution until finalization or process loss.
             db.execute(
                 "SELECT pg_advisory_lock(hashtextextended(%s, 2))", (row["run_id"],)
             )
             db.execute(
                 """UPDATE langgraph.oss_runs
-                   SET status='running',started_at=clock_timestamp(),lease_expires_at=now() + %s * interval '1 second',
+                   SET status='running',started_at=clock_timestamp(),executor_service=%s,lease_expires_at=now() + %s * interval '1 second',
                        updated_at=now()
                    WHERE run_id=%s""",
-                (_RUN_LEASE_SECONDS, row["run_id"]),
+                (
+                    os.getenv("RAILWAY_SERVICE_ID", "local"),
+                    _RUN_LEASE_SECONDS,
+                    row["run_id"],
+                ),
             )
         return row
 
@@ -1172,6 +1252,12 @@ def _worker_loop(stop, client, assistant_ids=None):
                 client.brpop(f"{_RUN_KEY}:wake", timeout=1)
             except redis.RedisError:
                 stop.wait(1)
+            if replica_storage.worker_only():
+                try:
+                    replica_storage.check_origin()
+                except (OSError, ValueError):
+                    stop.wait(1)
+                    continue
             try:
                 for expired in _expire_runs():
                     _publish(client, expired["run_id"], "failed")
@@ -1457,8 +1543,29 @@ async def run_cancel(request):
     )
 
 
+async def replica_resource(request):
+    try:
+        data = await run_in_threadpool(
+            replica_storage.source,
+            request.path_params["kind"],
+            request.path_params["key"],
+        )
+    except FileNotFoundError:
+        return _response({"detail": "not_found"}, 404)
+    except (OSError, ValueError):
+        return _response({"detail": "storage_unavailable"}, 503)
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
 async def auth(request, call_next):
-    if request.url.path != "/info" and not _authorized(request):
+    if request.url.path == "/info":
+        return await call_next(request)
+    if replica_storage.worker_only():
+        return _response({"detail": "not_found"}, 404)
+    if request.url.path.startswith(replica_storage.PREFIX):
+        if not replica_storage.valid_token(request.headers.get("x-replica-key", "")):
+            return _response({"detail": "unauthorized"}, 401)
+    elif not _authorized(request):
         return _response({"detail": "unauthorized"}, 401)
     return await call_next(request)
 
@@ -1466,8 +1573,13 @@ async def auth(request, call_next):
 @asynccontextmanager
 async def lifespan(_app):
     global _db_pool
+    if replica_storage.worker_only():
+        if not _redis_enabled():
+            raise RuntimeError("worker_requires_shared_queue")
+        await run_in_threadpool(replica_storage.read, "registry", "current")
     _setup()
     stop = threading.Event()
+    capacity_monitor = None
     try:
         if _redis_enabled():
             worker_count = int(os.getenv("OSS_RUNTIME_WORKERS", "1"))
@@ -1499,19 +1611,36 @@ async def lifespan(_app):
                     args=(
                         stop,
                         _redis(),
-                        assistant_ids if index and assistant_ids else None,
+                        assistant_ids
+                        if assistant_ids and (index or replica_storage.worker_only())
+                        else None,
                     ),
                     daemon=True,
                     name=f"oss-run-worker-{index}",
                 )
                 worker.start()
                 _run_workers.append(worker)
+            if (
+                os.getenv("RUNTIME_BURST_URL")
+                and os.getenv("OSS_RUNTIME_WORKER_ONLY") != "true"
+            ):
+                from simple_agent.burst_capacity import watch_queue
+
+                capacity_monitor = threading.Thread(
+                    target=watch_queue, args=(stop, _db), daemon=True
+                )
+                capacity_monitor.start()
         yield
     finally:
         stop.set()
+        if capacity_monitor:
+            capacity_monitor.join(timeout=5)
         deadline = time.monotonic() + 3
         for worker in _run_workers:
-            worker.join(timeout=max(0, deadline - time.monotonic()))
+            if os.getenv("OSS_RUNTIME_WORKER_ONLY") == "true":
+                worker.join()  # A retiring burst reader finishes its current turn before exiting.
+            else:
+                worker.join(timeout=max(0, deadline - time.monotonic()))
         _run_workers.clear()
         if _db_pool is not None:
             _db_pool.close()
@@ -1536,6 +1665,9 @@ app = Starlette(
     ],
     routes=[
         Route("/info", info),
+        Route(
+            replica_storage.PREFIX + "{kind}/{key}", replica_resource, methods=["GET"]
+        ),
         Route(
             "/integrations/elevenlabs/send-demo-email",
             portfolio_voice_email,

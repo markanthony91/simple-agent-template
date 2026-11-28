@@ -167,9 +167,9 @@ def open_stream(client, base, thread, assistant, tag, trace=None):
     )
 
 
-async def turn(client, base, thread, assistant, tag, scope):
+async def turn(client, base, thread, assistant, tag, scope, channel="web"):
     start_time = time.perf_counter()
-    record = {"tag": tag, "scope": scope, "start_at": start_time}
+    record = {"tag": tag, "scope": scope, "channel": channel, "start_at": start_time}
 
     async def trace(event, _info):
         if event == "http11.send_request_body.complete":
@@ -179,24 +179,44 @@ async def turn(client, base, thread, assistant, tag, scope):
     text = ""
     final = None
     try:
-        async with open_stream(client, base, thread, assistant, tag, trace) as response:
+        if channel == "whatsapp":
+            response = await client.post(
+                f"{base}/threads/{thread}/runs/wait",
+                extensions={"trace": trace},
+                json={
+                    "assistant_id": assistant,
+                    "input": {
+                        "messages": [{"id": tag, "type": "human", "content": tag}]
+                    },
+                    "multitask_strategy": "reject",
+                },
+            )
             response.raise_for_status()
-            record["run_id"] = response.headers["x-run-id"]
-            record["accepted_at"] = time.perf_counter()
-            event = ""
-            async for line in response.aiter_lines():
-                if line.startswith("event: "):
-                    event = line[7:]
-                elif line.startswith("data: "):
-                    data = json.loads(line[6:])
-                    if event == "error":
-                        record["error"] = data.get("error", "sse_error")
-                    elif event == "messages" and data[0].get("content"):
-                        text += data[0]["content"]
-                        if first is None:
-                            first = time.perf_counter() - start_time
-                    elif event == "values":
-                        final = data["messages"][-1]
+            final = response.json()["messages"][-1]
+            text = final["content"]
+            if text:
+                first = time.perf_counter() - start_time
+        else:
+            async with open_stream(
+                client, base, thread, assistant, tag, trace
+            ) as response:
+                response.raise_for_status()
+                record["run_id"] = response.headers["x-run-id"]
+                record["accepted_at"] = time.perf_counter()
+                event = ""
+                async for line in response.aiter_lines():
+                    if line.startswith("event: "):
+                        event = line[7:]
+                    elif line.startswith("data: "):
+                        data = json.loads(line[6:])
+                        if event == "error":
+                            record["error"] = data.get("error", "sse_error")
+                        elif event == "messages" and data[0].get("content"):
+                            text += data[0]["content"]
+                            if first is None:
+                                first = time.perf_counter() - start_time
+                        elif event == "values":
+                            final = data["messages"][-1]
         expected = f"{scope} {tag}"
         if not record.get("error") and not (
             text == expected
@@ -249,6 +269,11 @@ def observe_claims(dsn):
 
 async def stage(client, bases, assistants, db, users, args, provider, marks):
     threads = [str(uuid4()) for _ in range(users)]
+    # Deterministic mix across both portfolios, without putting one channel first.
+    channels = [
+        "whatsapp" if (i * 37) % 100 < args.whatsapp_percent else "web"
+        for i in range(users)
+    ]
     # Provision sessions ahead of the measured window, as in an open chat.
     gate = asyncio.Semaphore(8)
 
@@ -258,7 +283,10 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
                 bases[i % len(bases)] + "/threads",
                 json={
                     "thread_id": thread,
-                    "metadata": {"assistant_id": assistants[i % 2]},
+                    "metadata": {
+                        "assistant_id": assistants[i % 2],
+                        "channel": channels[i],
+                    },
                 },
             )
             r.raise_for_status()
@@ -303,6 +331,7 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
                     assistants[i % 2],
                     tag,
                     MARKERS[i % 2],
+                    channels[i],
                 )
             )
             active -= 1
@@ -322,7 +351,7 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
         await asyncio.gather(monitor, return_exceptions=True)
     rows = db.execute(
         """SELECT run_id::text,status,extract(epoch from started_at-created_at),
-                    result->'messages'->-1->>'content'
+                    result->'messages'->-1->>'content',input->'messages'->0->>'content'
                     FROM langgraph.oss_runs WHERE thread_id=ANY(%s::uuid[])""",
         (threads,),
     ).fetchall()
@@ -334,9 +363,28 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
         if {"running", "queued"} <= marks.get(run, {}).keys()
     }
     by_id = {r[0]: (r[1], r[3]) for r in rows}
+    # The wait endpoint returns the final state without a run header. Match its
+    # disposable input marker to the persisted run ID, then validate its reply.
+    run_by_tag = {r[4]: r[0] for r in rows}
+    if args.fair_queue:
+        classes = dict(
+            db.execute(
+                """SELECT input->'messages'->0->>'content', ARRAY[queue_channel,queue_scope]
+                   FROM langgraph.oss_runs WHERE thread_id=ANY(%s::uuid[])""",
+                (threads,),
+            ).fetchall()
+        )
     errors = Counter()
     for item in results:
+        if item["channel"] == "whatsapp":
+            item["run_id"] = run_by_tag.get(item["tag"])
+
         err = item.get("error")
+        if args.fair_queue and classes.get(item["tag"]) != [
+            item["channel"],
+            str(9001 + MARKERS.index(item["scope"])),
+        ]:
+            err = "incorrect_durable_queue_class"
         if not err and by_id.get(item.get("run_id")) != (
             "succeeded",
             f"{item['scope']} {item['tag']}",
@@ -345,7 +393,29 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
         if not err and provider.calls[item["tag"]] != 1:
             err = "incorrect_model_call_count"
         if err:
+            item["error"] = err
             errors[err] += 1
+    per_channel = {}
+    for channel in ("web", "whatsapp"):
+        group = [r for r in results if r["channel"] == channel]
+        if not group:
+            continue
+        timings = [
+            r["first"] for r in group if not r.get("error") and r["first"] is not None
+        ]
+        on_time = sum(t <= 3 for t in timings)
+        per_channel[channel] = {
+            "turns": len(group),
+            "valid_replies": len(timings),
+            "within_3s": on_time,
+            "within_3s_pct": round(100 * on_time / len(group), 2),
+            "met_95pct_in_3s": 100 * on_time >= 95 * len(group),
+            "first_useful_seconds": stats(timings),
+            "queue_seconds": stats(
+                queue[r["run_id"]] for r in group if r.get("run_id") in queue
+            ),
+            "turns_by_scope": dict(Counter(r["scope"] for r in group)),
+        }
     accepted = [r for r in results if "accepted_at" in r]
     sent = [r for r in results if "wire_at" in r]
     edges = [(r["accepted_at"], 1) for r in accepted] + [
@@ -353,6 +423,7 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
     ]
     return {
         "users": users,
+        "channels": per_channel,
         "started_utc": utc_start,
         "model_calls": sum(provider.calls[r["tag"]] for r in results),
         "turns": len(results),
@@ -411,6 +482,8 @@ async def run_load(bases, token, dsn, args, provider):
                 (ROOT / "src/simple_agent/oss_runtime.py").read_bytes()
             ).hexdigest(),
             "replicas": len(bases),
+            "whatsapp_percent_requested": args.whatsapp_percent,
+            "fair_queue": args.fair_queue,
             "spread_seconds": args.spread,
             "think_seconds_min": args.think,
             "think_jitter_seconds_max": 10,
@@ -431,10 +504,8 @@ async def run_load(bases, token, dsn, args, provider):
     return all(
         not t["errors"]
         and t["db_statuses"] == {"succeeded": t["turns"]}
-        and t["monotonic_queue_count"]
-        == t["http_bodies_sent"]
-        == t["accepted_run_headers"]
-        == t["turns"]
+        and t["monotonic_queue_count"] == t["http_bodies_sent"] == t["turns"]
+        and t["accepted_run_headers"] == t["channels"].get("web", {}).get("turns", 0)
         for t in result["stages"]
     )
 
@@ -544,12 +615,24 @@ def main():
         default=35,
         help="minimum seconds after reading first reply",
     )
+    parser.add_argument(
+        "--whatsapp-percent",
+        type=int,
+        default=0,
+        help="use WhatsApp final-state /runs/wait for this share (0-100); other users stream",
+    )
     parser.add_argument("--model-seconds", type=float, default=0.5)
+    parser.add_argument(
+        "--fair-queue",
+        action="store_true",
+        help="enable fair Runtime admission across channels and portfolios",
+    )
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--replicas", type=int, choices=range(1, 5), default=2)
     args = parser.parse_args()
     if (
         not all(1 <= n <= 1000 for n in args.users)
+        or not 0 <= args.whatsapp_percent <= 100
         or not 1 <= args.workers <= 40
         or min(args.spread, args.think, args.model_seconds) < 0
     ):
@@ -643,6 +726,7 @@ def main():
             SESSION_BACKEND="postgres",
             LANGGRAPH_STRICT_MSGPACK="true",
             OSS_RUNTIME_API_TOKEN=token,
+            OSS_RUNTIME_FAIR_QUEUE_ENABLED="true" if args.fair_queue else "false",
             OSS_RUNTIME_REDIS_ENABLED="true",
             OSS_RUNTIME_WORKERS=str(1 if args.replica_loss else args.workers),
             OSS_RUNTIME_REDIS_URL=f"redis://127.0.0.1:{redisport}",
