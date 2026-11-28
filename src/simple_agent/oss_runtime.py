@@ -52,6 +52,7 @@ from simple_agent.managed_graph import graph as agent_graph
 from simple_agent.llm_control_plane import resolve_routes
 from simple_agent.raw_compiler_graph import graph as raw_graph
 from simple_agent.tools.payment_tools import send_voice_demo_email
+from simple_agent.services import replica_storage
 from simple_agent.services.postgres_session_store import PostgresSessionStore
 from simple_agent.services.schema_lock import acquire_bootstrap_lock
 from simple_agent.services.portfolio_okf import (
@@ -298,7 +299,10 @@ def _state(db, thread_id):
 def _setup():
     if os.getenv("SESSION_BACKEND") != "postgres":
         raise RuntimeError("postgres_backend_required")
-    if len(os.getenv("OSS_RUNTIME_API_TOKEN", "")) < 32:
+    if (
+        not replica_storage.worker_only()
+        and len(os.getenv("OSS_RUNTIME_API_TOKEN", "")) < 32
+    ):
         raise RuntimeError("oss_runtime_token_required")
     if os.getenv("LANGGRAPH_STRICT_MSGPACK") != "true":
         raise RuntimeError("strict_serialization_required")
@@ -417,6 +421,8 @@ async def info(_request):
     def ready():
         with _db(connect_timeout=2) as db:
             db.execute("SELECT 1")
+        if replica_storage.worker_only():
+            replica_storage.check_origin()
         if _redis_enabled():
             client = _redis()
             try:
@@ -426,9 +432,17 @@ async def info(_request):
 
     try:
         await run_in_threadpool(ready)
-    except (psycopg.Error, redis.RedisError, OSError):
+    except (psycopg.Error, redis.RedisError, OSError, ValueError):
         return _response({"detail": "dependency_unavailable"}, 503)
-    return _response({"graphs": list(GRAPHS), "version": "oss-canary"})
+    worker = replica_storage.worker_only()
+    return _response(
+        {
+            "graphs": ["agent"] if worker else list(GRAPHS),
+            "version": "oss-canary",
+            "role": "worker" if worker else "api",
+            "shared_storage": worker,
+        }
+    )
 
 
 async def assistant_get(request):
@@ -913,6 +927,8 @@ def _run(assistant_id, input_value, thread_id=None, stream=False, *, connection=
         if not assistant:
             raise ValueError("assistant_not_found")
         graph_id = assistant["graph_id"]
+        if replica_storage.worker_only() and graph_id != "agent":
+            raise PermissionError("worker_graph_forbidden")
         if thread_id:
             thread = _thread(db, thread_id)
             if not thread:
@@ -1065,6 +1081,9 @@ def _claim_run(db, assistant_ids=None):
                        q.queue_channel,coalesce(q.queue_scope,q.assistant_id) AS queue_scope
                FROM langgraph.oss_runs AS q {joins} WHERE q.status='queued'
                  AND (%s::text[] IS NULL OR q.assistant_id=ANY(%s::text[]))
+                 AND (NOT %s OR q.assistant_id='agent' OR EXISTS (
+                     SELECT 1 FROM langgraph.legacy_assistants a
+                     WHERE a.assistant_id::text=q.assistant_id AND a.graph_id='agent'))
                  AND NOT EXISTS (
                      SELECT 1 FROM langgraph.oss_runs AS earlier
                      WHERE earlier.thread_id=q.thread_id
@@ -1075,7 +1094,7 @@ def _claim_run(db, assistant_ids=None):
                  )
                ORDER BY {priority} COALESCE(q.admission_seq,0),q.created_at,q.run_id
                FOR UPDATE OF q SKIP LOCKED LIMIT 1""",
-            (assistant_ids, assistant_ids),
+            (assistant_ids, assistant_ids, replica_storage.worker_only()),
         ).fetchone()
         if row:
             if fair:
@@ -1221,6 +1240,12 @@ def _worker_loop(stop, client, assistant_ids=None):
                 client.brpop(f"{_RUN_KEY}:wake", timeout=1)
             except redis.RedisError:
                 stop.wait(1)
+            if replica_storage.worker_only():
+                try:
+                    replica_storage.check_origin()
+                except (OSError, ValueError):
+                    stop.wait(1)
+                    continue
             try:
                 for expired in _expire_runs():
                     _publish(client, expired["run_id"], "failed")
@@ -1506,8 +1531,29 @@ async def run_cancel(request):
     )
 
 
+async def replica_resource(request):
+    try:
+        data = await run_in_threadpool(
+            replica_storage.source,
+            request.path_params["kind"],
+            request.path_params["key"],
+        )
+    except FileNotFoundError:
+        return _response({"detail": "not_found"}, 404)
+    except (OSError, ValueError):
+        return _response({"detail": "storage_unavailable"}, 503)
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
 async def auth(request, call_next):
-    if request.url.path != "/info" and not _authorized(request):
+    if request.url.path == "/info":
+        return await call_next(request)
+    if replica_storage.worker_only():
+        return _response({"detail": "not_found"}, 404)
+    if request.url.path.startswith(replica_storage.PREFIX):
+        if not replica_storage.valid_token(request.headers.get("x-replica-key", "")):
+            return _response({"detail": "unauthorized"}, 401)
+    elif not _authorized(request):
         return _response({"detail": "unauthorized"}, 401)
     return await call_next(request)
 
@@ -1515,6 +1561,10 @@ async def auth(request, call_next):
 @asynccontextmanager
 async def lifespan(_app):
     global _db_pool
+    if replica_storage.worker_only():
+        if not _redis_enabled():
+            raise RuntimeError("worker_requires_shared_queue")
+        await run_in_threadpool(replica_storage.read, "registry", "current")
     _setup()
     stop = threading.Event()
     capacity_monitor = None
@@ -1549,7 +1599,9 @@ async def lifespan(_app):
                     args=(
                         stop,
                         _redis(),
-                        assistant_ids if index and assistant_ids else None,
+                        assistant_ids
+                        if assistant_ids and (index or replica_storage.worker_only())
+                        else None,
                     ),
                     daemon=True,
                     name=f"oss-run-worker-{index}",
@@ -1601,6 +1653,9 @@ app = Starlette(
     ],
     routes=[
         Route("/info", info),
+        Route(
+            replica_storage.PREFIX + "{kind}/{key}", replica_resource, methods=["GET"]
+        ),
         Route(
             "/integrations/elevenlabs/send-demo-email",
             portfolio_voice_email,

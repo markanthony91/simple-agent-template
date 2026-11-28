@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from simple_agent.services import replica_storage
+
 
 DEFAULT_TOOLS: dict[str, dict[str, Any]] = {
     "get_boleto_second_copy": {"name": "get_boleto_second_copy", "description": "Retrieve an existing simulated boleto for the verified customer; does not issue or send payments.", "category": "collection", "enabled": True, "mode": "read_only", "risk": "medium", "requires_auth": True},
@@ -35,6 +37,8 @@ class ToolRegistry:
         self._ensure_registry()
 
     def _write_atomic(self, payload: dict[str, Any]) -> None:
+        if replica_storage.worker_only():
+            raise PermissionError("read_only_worker")
         fd, tmp_name = tempfile.mkstemp(prefix="registry", suffix=".tmp", dir=self.root)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -47,16 +51,21 @@ class ToolRegistry:
                 os.unlink(tmp_name)
 
     def _ensure_registry(self) -> None:
-        if self.registry_file.exists():
+        if replica_storage.worker_only() or self.registry_file.exists():
             return
         self._write_atomic({"version": 1, "updated_at": datetime.now(timezone.utc).isoformat(), "tools": DEFAULT_TOOLS})
 
     def _load(self) -> dict[str, Any]:
-        self._ensure_registry()
-        try:
-            data = json.loads(self.registry_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            data = {}
+        if replica_storage.worker_only():
+            data = replica_storage.read("registry", "current")
+            if not isinstance(data.get("tools"), dict):
+                raise ValueError("invalid_replica_registry")
+        else:
+            self._ensure_registry()
+            try:
+                data = json.loads(self.registry_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                data = {}
         tools = data.get("tools") if isinstance(data, dict) else None
         merged = {name: dict(meta) for name, meta in DEFAULT_TOOLS.items()}
         if isinstance(tools, dict):

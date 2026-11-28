@@ -6,6 +6,7 @@ import tempfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
+from simple_agent.services import replica_storage
 from simple_agent.services.simulator_schema import normalize_fixture
 
 
@@ -47,8 +48,13 @@ class SimulatorStore:
         self.root = (root or Path(configured)).resolve()
         self.file = self.root / "customer.json"
         self.policy_only = policy_only
+        self.replica_key = "default"
         self.root.mkdir(parents=True, exist_ok=True)
-        if create_default and not self.file.exists():
+        if (
+            create_default
+            and not replica_storage.worker_only()
+            and not self.file.exists()
+        ):
             self.save(DEFAULT_FIXTURE)
 
     @classmethod
@@ -56,13 +62,21 @@ class SimulatorStore:
         if type(scope_id) is not int or scope_id <= 0:
             raise ValueError("invalid_portfolio_scope")
         configured = Path(os.getenv("SIMULATOR_ROOT", "/data/simulator"))
-        return cls(
+        store = cls(
             configured / "portfolios" / str(scope_id),
             create_default=False,
             policy_only=scope_id > 1,
         )
+        store.replica_key = str(scope_id)
+        return store
 
     def exists(self) -> bool:
+        if replica_storage.worker_only():
+            try:
+                self.load()
+            except FileNotFoundError:
+                return False
+            return True
         return self.file.is_file()
 
     def _normalize(self, fixture: dict[str, Any]) -> dict[str, Any]:
@@ -88,6 +102,8 @@ class SimulatorStore:
                 os.unlink(tmp_name)
 
     def load(self) -> dict[str, Any]:
+        if replica_storage.worker_only():
+            return self._normalize(replica_storage.read("fixture", self.replica_key))
         try:
             payload = json.loads(self.file.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -95,6 +111,8 @@ class SimulatorStore:
         return self._normalize(payload)
 
     def save(self, fixture: dict[str, Any]) -> dict[str, Any]:
+        if replica_storage.worker_only():
+            raise PermissionError("read_only_worker")
         if not isinstance(fixture, dict):
             raise ValueError("fixture must be an object")
         payload = self._normalize(fixture)

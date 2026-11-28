@@ -1,0 +1,122 @@
+from uuid import uuid4
+
+import pytest
+from starlette.testclient import TestClient
+
+from simple_agent.services import replica_storage
+from simple_agent.services.okf_store import PersistentOKFStore
+from simple_agent.services.tool_registry import ToolRegistry
+
+
+def test_owner_requires_distinct_service_credential(monkeypatch, tmp_path):
+    from simple_agent.oss_runtime import app
+
+    token = uuid4().hex
+    api_token = uuid4().hex
+    monkeypatch.setenv("RUNTIME_REPLICA_STORAGE_TOKEN", token)
+    monkeypatch.setenv("OSS_RUNTIME_API_TOKEN", api_token)
+    monkeypatch.setenv("TOOL_REGISTRY_ROOT", str(tmp_path))
+    ToolRegistry().set_enabled("calculator", False)
+    url = replica_storage.PREFIX + "registry/current"
+    client = TestClient(app)
+    assert client.get(url, headers={"X-Api-Key": api_token}).status_code == 401
+    assert (
+        client.get("/assistants/test", headers={"X-Replica-Key": token}).status_code
+        == 401
+    )
+    assert client.post(url, headers={"X-Replica-Key": token}).status_code == 405
+    response = client.get(url, headers={"X-Replica-Key": token})
+    assert (
+        response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    )
+    assert response.json()["tools"]["calculator"]["enabled"] is False
+    (tmp_path / "registry.json").write_text("{")
+    assert client.get(url, headers={"X-Replica-Key": token}).status_code == 503
+    monkeypatch.setenv("RUNTIME_REPLICA_STORAGE_TOKEN", api_token)
+    assert client.get(url, headers={"X-Replica-Key": api_token}).status_code == 401
+    monkeypatch.setenv("OSS_RUNTIME_WORKER_ONLY", "true")
+    assert client.get(url, headers={"X-Replica-Key": token}).status_code == 404
+    assert client.post("/threads", headers={"X-Api-Key": api_token}).status_code == 404
+
+
+def test_only_named_published_bundles_and_existing_fixtures(monkeypatch, tmp_path):
+    for name in ("SIMULATOR_ROOT", "OKF_DATA_ROOT"):
+        monkeypatch.setenv(name, str(tmp_path / name))
+    store = PersistentOKFStore()
+    for resource, key in [
+        ("bundle", ".private"),
+        ("bundle", ".."),
+        ("bundle", "draft/abc"),
+        ("fixture", "../escape"),
+        ("fixture", "77"),
+        ("misc", "any"),
+    ]:
+        with pytest.raises(FileNotFoundError):
+            replica_storage.source(resource, key)
+    assert not (tmp_path / "SIMULATOR_ROOT/portfolios/77").exists()
+    (store.bundles_root / "sym").symlink_to(tmp_path)
+    with pytest.raises((ValueError, FileNotFoundError)):
+        replica_storage.source("bundle", "sym")
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://public.invalid", "https://user@example.test", "https://example.test/path"],
+)
+def test_untrusted_owner_configuration_fails_closed(monkeypatch, url):
+    monkeypatch.setenv("RUNTIME_REPLICA_STORAGE_URL", url)
+    monkeypatch.setenv("RUNTIME_REPLICA_STORAGE_TOKEN", uuid4().hex)
+    with pytest.raises(ValueError, match="configuration"):
+        replica_storage.read("registry", "current")
+
+
+def test_wrong_snapshot_cannot_be_materialized_or_permissions_changed(
+    monkeypatch, tmp_path
+):
+    from simple_agent.services.simulator_store import SimulatorStore
+
+    monkeypatch.setenv("OSS_RUNTIME_WORKER_ONLY", "true")
+    monkeypatch.setattr(
+        replica_storage,
+        "read",
+        lambda *args: {"bundle_id": "different", "files": {"index.md": "# another"}},
+    )
+    store = PersistentOKFStore(tmp_path / "okf")
+    with pytest.raises(ValueError, match="snapshot_mismatch"):
+        store.bundle_root("missing")
+    assert not list(store.bundles_root.iterdir())
+    with pytest.raises(PermissionError):
+        SimulatorStore(tmp_path / "sim").save({})
+    with pytest.raises(PermissionError):
+        ToolRegistry(tmp_path / "tools").reset()
+
+
+def test_concurrent_cache_miss_downloads_a_pinned_snapshot_once(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("OSS_RUNTIME_WORKER_ONLY", "true")
+    calls = []
+
+    def remote(kind, key):
+        calls.append(key)
+        return {"bundle_id": key, "files": {"index.md": "# publicado"}}
+
+    monkeypatch.setattr(replica_storage, "read", remote)
+    store = PersistentOKFStore(tmp_path)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        roots = list(pool.map(store.bundle_root, ["imutavel"] * 10))
+    assert len(set(roots)) == 1 and calls == ["imutavel"]
+    assert (roots[0] / "index.md").read_text() == "# publicado"
+
+
+def test_origin_unavailable_does_not_enable_tools_from_local_defaults(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("OSS_RUNTIME_WORKER_ONLY", "true")
+
+    def offline(*args):
+        raise OSError("origin_offline")
+
+    monkeypatch.setattr(replica_storage, "read", offline)
+    with pytest.raises(OSError, match="origin_offline"):
+        ToolRegistry(tmp_path).enabled_names()
