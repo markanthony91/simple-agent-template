@@ -306,6 +306,13 @@ def _setup():
         raise RuntimeError("oss_runtime_token_required")
     if os.getenv("LANGGRAPH_STRICT_MSGPACK") != "true":
         raise RuntimeError("strict_serialization_required")
+    if replica_storage.worker_only():
+        # Only the volume owner migrates. Waking during a campaign must not take DDL locks.
+        with _dedicated_db() as db:
+            db.execute(
+                "SELECT admission_seq,queue_channel,executor_service FROM langgraph.oss_runs LIMIT 0"
+            )
+        return
     with _dedicated_db() as db:
         acquire_bootstrap_lock(db)
         db.execute("CREATE SCHEMA IF NOT EXISTS langgraph")
