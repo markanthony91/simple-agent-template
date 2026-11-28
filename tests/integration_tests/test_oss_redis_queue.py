@@ -1,5 +1,6 @@
 """Opt-in check against disposable PostgreSQL and Redis instances."""
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import threading
 import time
@@ -31,10 +32,13 @@ def test_redis_worker_and_stream(monkeypatch, tmp_path):
 
     from simple_agent import oss_runtime
 
+    executed = []
+
     def fake_run(
         _assistant_id, input_value, _thread_id, stream=False, *, connection=None
     ):
         assert stream
+        executed.append(input_value["message"])
         yield "messages", (AIMessageChunk(content="stre"), {})
         yield "messages", (AIMessageChunk(content="am"), {})
         yield (
@@ -45,6 +49,34 @@ def test_redis_worker_and_stream(monkeypatch, tmp_path):
     monkeypatch.setattr(oss_runtime, "_run", fake_run)
     headers = {"X-Api-Key": os.environ["OSS_RUNTIME_API_TOKEN"]}
     with TestClient(oss_runtime.app) as client:
+        assert client.get("/info").json()["idempotent_runs_wait"]
+        target = "/threads/" + str(uuid4()) + "/runs/wait"
+        keyed = {**headers, "Idempotency-Key": str(uuid4())}
+        body = {"assistant_id": "synthetic", "input": {"message": "unique"}}
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            replies = list(
+                workers.map(
+                    lambda _: client.post(target, json=body, headers=keyed), range(4)
+                )
+            )
+        assert all(
+            r.status_code == 200 and r.json() == replies[0].json() for r in replies
+        )
+        assert client.post(target, json=body, headers=keyed).json() == replies[0].json()
+        assert executed.count("unique") == 1
+        for url, changed in [
+            (target, {**body, "input": {"message": "different"}}),
+            (target, {**body, "assistant_id": "other"}),
+            ("/threads/" + str(uuid4()) + "/runs/wait", body),
+        ]:
+            assert client.post(url, json=changed, headers=keyed).status_code == 409
+        assert client.post("/runs/wait", json=body, headers=keyed).status_code == 400
+        assert (
+            client.post(
+                target, json=body, headers={**headers, "Idempotency-Key": "invalid"}
+            ).status_code
+            == 400
+        )
         response = client.post(
             "/runs/wait",
             json={"assistant_id": "synthetic", "input": {"message": "espera"}},
