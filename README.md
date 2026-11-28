@@ -601,4 +601,4 @@ policies. See [the policy contract](docs/POLICY_CONTRACT.md).
 
 ### Capacidade por canal e carteira
 
-O Runtime OSS com PostgreSQL e Redis pode distribuir os turnos de chat web e WhatsApp entre carteiras e antecipar a capacidade para campanhas. A opção de fila justa mantém a ordem das mensagens em cada conversa. A configuração hospedada comporta uma origem e um serviço de execução sob demanda, com quatro executores cada. [Operação, pré-aquecimento e retorno](docs/runtime-capacity-operations.md).
+O Runtime OSS com PostgreSQL e Redis pode distribuir os turnos de chat web e WhatsApp entre carteiras e antecipar a capacidade para campanhas. A opção de fila justa mantém a ordem das mensagens em cada conversa. A configuração hospedada comporta uma origem e um serviço de execução sob demanda, com quatro executores cada. [Operação, pré-aquecimento e retorno](docs/runtime-capacity-operations.md). [Escala publicada, limites medidos e decisão sobre WhatsApp](docs/evidence/escala-runtime-whatsapp.md).
