@@ -178,11 +178,32 @@ export async function startWeb(c) {
                 { expected },
               );
               await field.press("Enter");
-              await page.waitForFunction(
-                () => Number.isFinite(window.labFirst),
-                null,
-                { timeout: 30000 },
-              );
+              try {
+                await page.waitForFunction(
+                  () => Number.isFinite(window.labFirst),
+                  null,
+                  { timeout: 30000 },
+                );
+              } catch (error) {
+                if (error.name !== "TimeoutError") throw error;
+                const reason = await page.evaluate((expected) => {
+                  const hits = [
+                    ...document.querySelectorAll(".markdown-content"),
+                  ].filter((el) =>
+                    el.innerText.toLowerCase().includes(expected),
+                  );
+                  if (!hits.length) return "missing_from_dom";
+                  if (
+                    hits.every((el) => {
+                      const r = el.getBoundingClientRect();
+                      return r.bottom <= 0 || r.top >= innerHeight;
+                    })
+                  )
+                    return "outside_viewport";
+                  return "visible_transition_unconfirmed";
+                }, expected);
+                throw Error("web_timeout_" + reason);
+              }
               const elapsed = await page.evaluate(() => window.labFirst);
               await page
                 .getByRole("button", { name: "Send", exact: true })

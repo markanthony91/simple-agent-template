@@ -10,11 +10,37 @@ O objetivo é que pelo menos 95% dos turnos de cada canal recebam a primeira inf
 - O modelo usa streaming roteirizado com atraso definido por inferência. O transporte da Meta é local, com 30 ms até o aceite e 120 ms adicionais até o callback sintético. A duração entre o aceite e a entrega em um telefone real é medida separadamente.
 - O gerador distribui os inícios das conversas durante o intervalo solicitado. Uma população de 1.000 pessoas nesse intervalo tem um perfil de carga diferente de 1.000 mensagens no mesmo instante. As duas réplicas do Runtime iniciam aquecidas.
 
+## Resultado das mil jornadas
+
+A entrada de 1.000 participantes foi distribuída por uma hora. Cada participante prosseguiu após a informação útil do turno anterior. O modelo demorou um segundo por inferência. A campanha e a conferência de recibos terminaram em 1 h e 12 s.
+
+| Canal | Turnos previstos | Respostas válidas | Em até 3 s | % dos previstos | p95 das respostas | Meta de 95% |
+|---|---:|---:|---:|---:|---:|---|
+| Chat no navegador | 400 | 360 | 338 | 84,50% | 7,203 s | Abaixo da meta |
+| WhatsApp simulado | 3600 | 3600 | 3552 | 98,67% | 2,830 s | Atingida |
+
+O Canais registrou 3600 de 3600 recibos de entrega simulados e o Gateway associou 3600 às respectivas partes. O Runtime terminou 7595 execuções com sucesso. O banco registrou 995 acordos simulados em 995 sessões distintas. A amostragem observou até 1 mensagem pendente no Gateway e 2 na fila do Runtime.
+
+| Turno | Web p95 | WhatsApp simulado p95 |
+|---|---:|---:|
+| Saudação | 1,256 s | 1,827 s |
+| Consulta de conhecimento | 2,277 s | 2,837 s |
+| Identificação | 6,143 s | 2,835 s |
+| Confirmação de acordo PIX | 11,152 s | 2,857 s |
+
+Houve 35 timeouts de tela, 5 na identificação e 30 no PIX. Cinco jornadas encerraram antes de solicitar o acordo, o que explica os 995 acordos. O Runtime processou os 395 turnos efetivamente iniciados na web e incluiu o resumo nos 95 resultados que o solicitaram. O navegador confirmou 65 desses resumos no prazo máximo de observação de 30 segundos. No WhatsApp, os 3.600 turnos foram entregues e reconciliados. Nenhuma execução ficou em fila no encerramento. Os detalhes agregados por turno e por janela, as filas finais e as contagens verificadas estão no [relatório em JSON](jornadas-canais-2026-11-28.json).
+
+Como referência para uma chegada concentrada, um ensaio anterior com 1.000 pedidos de uma só vez, quatro réplicas locais de 40 executores e modelo simulado de quatro segundos obteve 43,170 s de p95 até o primeiro texto. Essa configuração era experimental. [Resultado da rajada isolada](aurora-runtime-capacity.md#rajada-isolada)
+
+## Diagnóstico de exibição no Playground
+
+Em seguida, 16 novas jornadas usaram o mesmo modelo sintético e duas carteiras, com oito jornadas por configuração de `hideToolCalls`. Com os detalhes de ferramentas à mostra, 28 de 32 turnos exibiram o conteúdo em até 3 s. Cinco de oito resumos PIX cumpriram esse prazo. Um resumo ainda estava ausente do DOM ao fim de 30 s. Com os detalhes ocultos, todos os 32 turnos cumpriram o prazo, incluindo os oito resumos. A amostra indica onde investigar o streaming e a renderização. Para confirmar o efeito em carga, o próximo teste deve repetir a hora com a correção no Playground e o mesmo perfil de tráfego.
+
 ## Verificações publicadas
 
 A recuperação do Gateway 0.9.0 passou por cinco interrupções com PostgreSQL 17. A suíte exercitou a queda depois da submissão ao provedor e antes da gravação do aceite. O recibo correspondente desbloqueou a continuidade sem duplicar o envio. O Runtime fornece uma execução persistente por chave nas chamadas de espera pela mesma conversa. O Canais 0.95.0 persiste recibos antes do encaminhamento e conserva separadamente aceite, entrega e leitura. [Gateway](https://github.com/markanthony91/zerai-conversation-gateway/pull/14) · [Runtime](https://github.com/markanthony91/simple-agent-template/pull/99) · [Canais](https://github.com/markanthony91/zerai-channel-console/pull/246)
 
-No teste real do FastCollect, uma sessão gerou um disparo com um identificador de mensagem. O aceite ocorreu 1,742 s depois do registro no Canais. O callback assinado de entrega chegou 19,035 s após esse registro e 24,620 s após o POST do portal. O callback de envio chegou depois da confirmação de entrega. A leitura seguia sem confirmação na consulta das 14h41 de Brasília. [Registro do teste real](https://trello.com/c/XWjDuPRl#comment-6b0b124577f4915fc27f52d2). Esta amostra mede um template de saída. A parte interativa do WhatsApp real requer amostras de turnos recebidos e respondidos pelo agente.
+No teste real do FastCollect, uma sessão gerou um disparo com um identificador de mensagem. O aceite ocorreu 1,742 s depois do registro no Canais. O callback assinado de entrega chegou 19,035 s após esse registro e 24,620 s após o POST do portal. O callback de envio chegou depois da confirmação de entrega. A Meta marcou a leitura do mesmo identificador às 14h56min22s de Brasília. O Canais recebeu esse recibo às 14h56min22,637s. [Registro do teste real](https://trello.com/c/XWjDuPRl#comment-6b0b124577f4915fc27f52d2). Esta amostra mede um template de saída. A parte interativa do WhatsApp real requer amostras de turnos recebidos e respondidos pelo agente.
 
 As três perguntas da Aurora chegaram pelo serviço de Playground ao Runtime publicado e ao Gemini. O primeiro fato correto apareceu no stream em 2,051 s para o prazo vigente, 1,323 s para o atendimento e 1,551 s para o prazo histórico. A leitura da página correta e uma chamada de modelo por pergunta foram verificadas em separado no mesmo artefato. A habilitação abrange somente o escopo 7. [Medições e fontes da Aurora](faq-publica-aurora.md)
 
@@ -23,6 +49,10 @@ As três perguntas da Aurora chegaram pelo serviço de Playground ao Runtime pub
 São previstos quatro turnos por participante, registrados no denominador do canal mesmo quando o participante interrompe sua jornada. A saída preserva turnos iniciados, respostas válidas, ausentes, percentual em até três segundos e p95 das respostas válidas. As janelas agrupam conclusões. Durante o ensaio, um arquivo adjacente com extensão `.partial` guarda o progresso. O código de saída 0 exige integridade e o objetivo de 95% nos dois canais. O código 1 indica falha funcional e o código 2 indica que pelo menos um canal ficou abaixo da meta de tempo.
 
 Na primeira execução longa, havia durações negativas ao cruzar horários de parede do banco e do webhook. A execução foi interrompida e seus percentis foram descartados. O gerador passou a usar o relógio monotônico para o intervalo completo do WhatsApp. O horário UTC de cada recibo continua no registro operacional.
+
+## Próximo experimento de latência
+
+O Gateway prepara a sessão e aguarda o turno do agente. Cada espera verifica o resultado no PostgreSQL a cada 250 ms. Um candidato local usa a notificação de conclusão que o Runtime já publica no Redis e confirma o resultado no banco, com retorno à verificação periódica quando necessário. Em oito durações roteirizadas, a mediana entre gravar o resultado e devolvê-lo ao chamador caiu de 108,2 ms para 1,6 ms. O pico sequencial aumentou de uma para duas conexões Redis. A opção está desligada por padrão, em PR de rascunho. O custo e o ganho para o usuário precisam de um canário com a mesma carga antes de alterar a configuração hospedada. [PR do experimento](https://github.com/markanthony91/simple-agent-template/pull/103)
 
 ## Reproduzir
 
