@@ -1517,6 +1517,7 @@ async def lifespan(_app):
     global _db_pool
     _setup()
     stop = threading.Event()
+    capacity_monitor = None
     try:
         if _redis_enabled():
             worker_count = int(os.getenv("OSS_RUNTIME_WORKERS", "1"))
@@ -1555,12 +1556,27 @@ async def lifespan(_app):
                 )
                 worker.start()
                 _run_workers.append(worker)
+            if (
+                os.getenv("RUNTIME_BURST_URL")
+                and os.getenv("OSS_RUNTIME_WORKER_ONLY") != "true"
+            ):
+                from simple_agent.burst_capacity import watch_queue
+
+                capacity_monitor = threading.Thread(
+                    target=watch_queue, args=(stop, _db), daemon=True
+                )
+                capacity_monitor.start()
         yield
     finally:
         stop.set()
+        if capacity_monitor:
+            capacity_monitor.join(timeout=5)
         deadline = time.monotonic() + 3
         for worker in _run_workers:
-            worker.join(timeout=max(0, deadline - time.monotonic()))
+            if os.getenv("OSS_RUNTIME_WORKER_ONLY") == "true":
+                worker.join()  # A retiring burst reader finishes its current turn before exiting.
+            else:
+                worker.join(timeout=max(0, deadline - time.monotonic()))
         _run_workers.clear()
         if _db_pool is not None:
             _db_pool.close()
