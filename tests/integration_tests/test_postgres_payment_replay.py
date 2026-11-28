@@ -3,6 +3,7 @@
 import multiprocessing
 import os
 from concurrent.futures import ThreadPoolExecutor
+from multiprocessing.connection import wait
 from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
@@ -46,7 +47,7 @@ def accept_until_killed(key, payment_id, ledger, accepted):
         with ledger.open("a") as file:
             print(payload["request_id"], file=file, flush=True)
             os.fsync(file.fileno())
-        accepted.set()
+        accepted.send_bytes(b"accepted")
         Event().wait(60)
         raise AssertionError("expected the test to terminate the worker")
 
@@ -76,17 +77,23 @@ def test_parallel_offers_and_crash_after_email_acceptance(
     assert all(result == results[0] for result in results)
     payment_id = results[0]["payment"]["payment_id"]
     ctx = multiprocessing.get_context("spawn")
-    accepted = ctx.Event()
+    ack, accepted = ctx.Pipe(duplex=False)
     ledger = tmp_path / "fake-transport-accepts"
     worker = ctx.Process(
         target=accept_until_killed, args=(key, payment_id, ledger, accepted)
     )
     worker.start()
+    accepted.close()
     try:
-        assert accepted.wait(30), f"synthetic sender exited with {worker.exitcode}"
+        # Wait on the transport receipt or child exit using the monotonic poll timeout.
+        ready = wait([ack, worker.sentinel], timeout=30)
+        assert ack in ready and ack.recv_bytes() == b"accepted", (
+            f"no synthetic acceptance; worker exit={worker.exitcode}"
+        )
         with ThreadPoolExecutor(max_workers=4) as workers:
             replies = list(workers.map(lambda _: send(key, payment_id), range(4)))
     finally:
+        ack.close()
         worker.kill()
         worker.join(timeout=10)
     assert worker.exitcode is not None and worker.exitcode < 0

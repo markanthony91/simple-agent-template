@@ -48,7 +48,7 @@ def correlation(value):
 
 
 def request_hook(request):
-    if len(calls) >= 6:
+    if len(calls) >= (9 if followup else 6):
         raise RuntimeError("probe_call_limit")
     assert request.url.path.endswith("/chat/completions")
     body = json.loads(request.content)
@@ -87,7 +87,8 @@ for route in (value for value in routes.values() if value):
     client.event_hooks["request"].append(request_hook)
     client.event_hooks["response"].append(response_hook)
 
-for label, prompt in [
+followup = globals().get("SCENARIO") == "faq-followup"
+turns = [
     (
         "saudacao",
         "Olá, estou testando este atendimento. Pode me cumprimentar em uma frase?",
@@ -96,8 +97,16 @@ for label, prompt in [
         "faq_publica",
         "Qual é o prazo da Consulta Lume na política pública da Aurora Sintética? Quero apenas a informação, sem atendimento de conta.",
     ),
-]:
-    thread = str(uuid4())
+]
+if followup:
+    turns = [
+        turns[1],
+        ("retomada", "E qual é mesmo esse prazo? Responda com o número e a unidade."),
+    ]
+shared_thread = str(uuid4()) if followup else None
+previous_days = set()
+for label, prompt in turns:
+    thread = shared_thread or str(uuid4())
     start = perf_counter()
     offset = len(calls)
     row = {"case": label, "thread_hash": correlation(thread), "first_text_ms": None}
@@ -120,7 +129,9 @@ for label, prompt in [
                     row["first_text_ms"] = round((perf_counter() - start) * 1000)
             if mode == "values":
                 final = value
-        messages = final["messages"]
+        history = final["messages"]
+        start_index = max(i for i, msg in enumerate(history) if msg.type == "human")
+        messages = history[start_index:]
         row["tool_calls"] = [
             call["name"]
             for msg in messages
@@ -134,6 +145,15 @@ for label, prompt in [
             last.type == "ai" and bool(last.content) and not last.tool_calls
         )
         row["answer_chars"] = len(str(last.content)) if row["finished_with_text"] else 0
+        if followup:
+            answer_days = set(re.findall(r"\b(\d+)\s+dias?\b", str(last.content), re.I))
+            row["human_turns"] = sum(msg.type == "human" for msg in history)
+            row["reported_days"] = sorted(answer_days)
+            if label == "retomada":
+                row["same_single_duration"] = (
+                    len(answer_days) == 1 and answer_days == previous_days
+                )
+            previous_days = answer_days
         row["observed_models"] = sorted(
             {
                 msg.additional_kwargs.get("llm_route", {}).get("model")
