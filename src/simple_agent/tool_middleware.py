@@ -253,17 +253,17 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if not messages or messages[-1].type != "human":
             return None
         user = messages[-1]
-        acceptance = payment_quote.acceptance(user.content)
-        if not acceptance:
-            return None
+        text = payment_quote.reply_text(user.content)
+        acceptance = payment_quote.acceptance(text)
         previous = messages[-2] if len(messages) > 1 else None
         metadata = (
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
-        if not (
-            acceptance["subject"]
-            or metadata.get("payment_quote_id")
-            or metadata.get("payment_quote_refused")
+        refused = metadata.get("payment_quote_refused")
+        retry = refused and payment_quote.resumes_refusal(_normalize(text))
+        if not retry and not (
+            acceptance
+            and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
         ):
             return None
         allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
@@ -277,7 +277,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             if metadata.get("payment_agreement_created"):
                 text = "O acordo desta proposta já foi registrado."
             else:
-                text = "Para confirmar um acordo, você precisa receber uma simulação válida. Posso consultar outra condição para você."
+                text = "Para confirmar um acordo, você precisa receber uma simulação válida. Qual forma de pagamento ou condição você quer que eu consulte?"
             return {
                 "jump_to": "end",
                 "messages": [

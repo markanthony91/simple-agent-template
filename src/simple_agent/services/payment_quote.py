@@ -72,8 +72,8 @@ def preview(offer: dict, method: str) -> str:
     )
 
 
-def acceptance(content):
-    """Recognize a standalone answer in WhatsApp text or a web chat text block."""
+def reply_text(content) -> str:
+    """Use only text from the user, including the web chat block format."""
     if isinstance(content, list):
         if not all(
             isinstance(v, dict)
@@ -81,13 +81,31 @@ def acceptance(content):
             and isinstance(v.get("text"), str)
             for v in content
         ):
-            return None
+            return ""
         content = " ".join(v["text"] for v in content)
-    if not isinstance(content, str):
-        return None
+    return " ".join(content.casefold().split()) if isinstance(content, str) else ""
+
+
+def acceptance(text):
     return re.fullmatch(
         r"(?:sim[, ]+)?(?:confirmo|aceito)(?P<subject> (?:o|este|esse) acordo| (?:a|esta|essa) proposta)?[.!]?",
-        " ".join(content.casefold().split()),
+        text,
+    )
+
+
+def resumes_refusal(text: str) -> bool:
+    """Catch a request to proceed with the same rejected terms, not a new request."""
+    return bool(
+        re.fullmatch(
+            r"(?:(?:sim|ok|certo|pode ser|vamos|pode continuar|pode seguir)"
+            r"|(?:e )?(?:se eu |posso |podemos |quero |como )(?:prosseguir|continuar|seguir|resolver|fechar)"
+            r"(?: assim| agora| com isso| dessa forma| desse jeito| nessas condicoes)?"
+            r"(?:[, ]+(?:da (?:para|pra) resolver|o que acontece))?"
+            r"|(?:e )?(?:quais (?:sao )?(?:as )?(?:minhas )?(?:outras? )?(?:opcoes|alternativas)"
+            r"|qual (?:e )?a (?:alternativa|opcao)|qual (?:e )?o proximo passo|como (?:fica|podemos resolver)(?: agora)?))"
+            r"[.!?]*",
+            text,
+        )
     )
 
 
@@ -101,7 +119,7 @@ def confirmed_quote(messages, message_id, pending) -> bool:
     if (
         latest is None
         or latest.id != message_id
-        or not acceptance(latest.content)
+        or not acceptance(reply_text(latest.content))
         or shown is None
         or shown.type != "ai"
     ):
