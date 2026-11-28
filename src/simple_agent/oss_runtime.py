@@ -404,7 +404,8 @@ def _setup():
                       WHERE status='queued'""")
         db.execute("""ALTER TABLE langgraph.oss_runs
                          ADD COLUMN IF NOT EXISTS queue_channel text NOT NULL DEFAULT 'web',
-                         ADD COLUMN IF NOT EXISTS queue_scope text""")
+                         ADD COLUMN IF NOT EXISTS queue_scope text,
+                         ADD COLUMN IF NOT EXISTS executor_service text""")
         db.execute("""CREATE TABLE IF NOT EXISTS langgraph.oss_queue_turns (
                          channel text NOT NULL, scope text NOT NULL,
                          last_claim bigint NOT NULL, PRIMARY KEY(channel, scope))""")
@@ -1111,10 +1112,14 @@ def _claim_run(db, assistant_ids=None):
             )
             db.execute(
                 """UPDATE langgraph.oss_runs
-                   SET status='running',started_at=clock_timestamp(),lease_expires_at=now() + %s * interval '1 second',
+                   SET status='running',started_at=clock_timestamp(),executor_service=%s,lease_expires_at=now() + %s * interval '1 second',
                        updated_at=now()
                    WHERE run_id=%s""",
-                (_RUN_LEASE_SECONDS, row["run_id"]),
+                (
+                    os.getenv("RAILWAY_SERVICE_ID", "local"),
+                    _RUN_LEASE_SECONDS,
+                    row["run_id"],
+                ),
             )
         return row
 

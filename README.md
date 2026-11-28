@@ -598,3 +598,7 @@ Executable OKF policies may use `negotiation.discount_tiers` instead of a fixed
 `offer_discount_percentage`. The Runtime selects the percentage from trusted
 session debt data, validates the entire table and preserves existing fixed-rate
 policies. See [the policy contract](docs/POLICY_CONTRACT.md).
+
+### Capacidade por canal e carteira
+
+O Runtime OSS com PostgreSQL e Redis pode distribuir os turnos de chat web e WhatsApp entre carteiras e antecipar a capacidade para campanhas. A opção de fila justa mantém a ordem das mensagens em cada conversa. A configuração hospedada comporta uma origem e um serviço de execução sob demanda, com quatro executores cada. [Operação, pré-aquecimento e retorno](docs/runtime-capacity-operations.md).

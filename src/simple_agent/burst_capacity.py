@@ -118,8 +118,9 @@ async def _manage(app):
             await asyncio.sleep(1)
     finally:
         if child is not None and child.returncode is None:
-            with suppress(ProcessLookupError):
-                child.terminate()
+            if app.state.phase != "draining":
+                with suppress(ProcessLookupError):
+                    child.terminate()
             await child.wait()
 
 
@@ -179,4 +180,14 @@ if __name__ == "__main__":
         "--minutes", type=int, required=True, choices=range(1, 61), metavar="1..60"
     )
     args = parser.parse_args()
-    print(wake(args.minutes * 60))
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        try:
+            if wake(args.minutes * 60).get("phase") == "active":
+                print("Burst workers ready")
+                break
+        except httpx.HTTPError:
+            pass  # Private networking can report a temporary 502 during cold start.
+        time.sleep(2)
+    else:
+        raise SystemExit("Burst workers did not become ready in 90 seconds")
