@@ -1311,6 +1311,46 @@ def _cancel_run(run_id, client):
     return row
 
 
+_TERMINAL_RUN_STATUSES = {"succeeded", "failed", "cancelled"}
+
+
+async def _await_run_row(run_id, deadline, subscription=None):
+    # SQL alone establishes completion, including replay and missed notifications.
+    while time.monotonic() < deadline:
+        row = await run_in_threadpool(_run_row, run_id)
+        if row and row["status"] in _TERMINAL_RUN_STATUSES:
+            return row
+        if subscription is None:
+            await asyncio.sleep(min(0.25, max(0, deadline - time.monotonic())))
+            continue
+        check_at = min(deadline, time.monotonic() + 1)
+        while (remaining := check_at - time.monotonic()) > 0:
+            event = await subscription.get_message(timeout=remaining)
+            if event and event["type"] == "message":
+                if json.loads(event["data"])["kind"] in _TERMINAL_RUN_STATUSES:
+                    break
+    return None
+
+
+async def _wait_for_terminal_run(run_id, deadline, subscriber):
+    if subscriber is not None:
+        try:
+            async with (
+                asyncio.timeout(max(0, deadline - time.monotonic())),
+                subscriber.pubsub() as events,
+            ):
+                # Consume the acknowledgement, then read SQL even if a fast worker
+                # already finished. Bound setup when the Redis connection is flaky.
+                async with asyncio.timeout(0.25):
+                    await events.subscribe(_run_channel(run_id))
+                    await events.get_message(timeout=0.25)
+                return await _await_run_row(run_id, deadline, events)
+        except (redis.RedisError, TimeoutError):
+            # A dropped connection or an exhausted Pub/Sub pool must not resubmit.
+            pass
+    return await _await_run_row(run_id, deadline)
+
+
 async def run_wait(request):
     body = await request.json()
     thread_id = request.path_params.get("thread_id")
@@ -1346,14 +1386,9 @@ async def run_wait(request):
                 )
         except IdempotencyConflict:
             return _response({"detail": "idempotency_conflict"}, 409)
-        deadline = time.monotonic() + 180
-        while time.monotonic() < deadline:
-            row = await run_in_threadpool(_run_row, run_id)
-            if row["status"] in {"succeeded", "failed", "cancelled"}:
-                break
-            await asyncio.sleep(0.25)
-        else:
-            row = None
+        row = await _wait_for_terminal_run(
+            run_id, time.monotonic() + 180, request.app.state.wait_event_client
+        )
         if row is None:
             return _response({"detail": "run_timeout", "run_id": run_id}, 504)
         if row["status"] != "succeeded":
@@ -1614,12 +1649,24 @@ async def lifespan(_app):
     _setup()
     stop = threading.Event()
     capacity_monitor = None
+    _app.state.wait_event_client = None
     try:
         if _redis_enabled():
             worker_count = int(os.getenv("OSS_RUNTIME_WORKERS", "1"))
             pool_size = int(os.getenv("OSS_RUNTIME_DB_POOL_SIZE", "8"))
             if worker_count < 1 or pool_size < 1:
                 raise ValueError("invalid_runtime_capacity")
+            wait_limit = int(os.environ.get("OSS_RUNTIME_WAIT_EVENT_CONNECTIONS", "0"))
+            if not 0 <= wait_limit <= 32:
+                raise ValueError("invalid_wait_event_connections")
+            if wait_limit and not replica_storage.worker_only():
+                _app.state.wait_event_client = async_redis.Redis.from_url(
+                    _redis_url(),
+                    decode_responses=True,
+                    max_connections=wait_limit,
+                    socket_connect_timeout=0.25,
+                    socket_timeout=2,
+                )
             _db_pool = ConnectionPool(
                 os.environ["SESSION_DATABASE_URL"],
                 min_size=0,
@@ -1676,6 +1723,9 @@ async def lifespan(_app):
             else:
                 worker.join(timeout=max(0, deadline - time.monotonic()))
         _run_workers.clear()
+        if _app.state.wait_event_client is not None:
+            await _app.state.wait_event_client.aclose()
+            _app.state.wait_event_client = None
         if _db_pool is not None:
             _db_pool.close()
             _db_pool = None
