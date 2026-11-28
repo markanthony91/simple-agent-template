@@ -171,6 +171,9 @@ def test_execution_replica_claims_only_chat_graphs(monkeypatch):
     monkeypatch.setenv("SESSION_DATABASE_URL", dsn)
     monkeypatch.setenv("SESSION_BACKEND", "postgres")
     monkeypatch.setenv("LANGGRAPH_STRICT_MSGPACK", "true")
+    monkeypatch.delenv("OSS_RUNTIME_WORKER_ONLY", raising=False)
+    monkeypatch.setenv("OSS_RUNTIME_API_TOKEN", "t" * 32)
+    rt._setup()
     monkeypatch.setenv("OSS_RUNTIME_WORKER_ONLY", "true")
     rt._setup()
     names = ["agent", "okf_admin", "raw_compiler"]
