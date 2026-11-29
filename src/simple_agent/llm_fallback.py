@@ -55,10 +55,12 @@ def model_routes(request):
 
 def routed_request(request, route, guard, fallback=False):
     model = route["model"]
+    request_tags = getattr(getattr(request, "model", None), "tags", None) or []
     return request.override(
         model=model.model_copy(
             update={
                 "callbacks": [guard],
+                "tags": list(dict.fromkeys([*(model.tags or []), *request_tags])),
                 "metadata": {"llm_connection": route["connection"], "fallback_used": fallback},
             }
         )

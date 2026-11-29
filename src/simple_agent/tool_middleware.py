@@ -113,15 +113,15 @@ UNBOUND_IDENTITY_REPLY = (
 )
 
 
-def _direct_failure(reason: str) -> str:
-    return {
+def _direct_failure(reason: str, invite: bool) -> str:
+    message = {
         "canonical_policy_required": "Ainda preciso consultar a política de negociação indicada pelo documento para concluir a proposta.",
         "policy_reference_invalid": "Não consegui confirmar a referência para a política de negociação. A proposta não foi gerada.",
         "identity_verification_required": "Preciso confirmar sua identidade antes de negociar.",
         "offer_terms_missing": "Em quantas parcelas você deseja pagar?",
         "invalid_payment_terms": "A quantidade de parcelas informada é inválida para essa modalidade.",
         "customer_not_eligible": "Não há uma condição de negociação disponível para este cadastro.",
-        "customer_eligibility_exceeded": "A condição solicitada está fora da elegibilidade deste cadastro. Informe outra opção.",
+        "customer_eligibility_exceeded": "A condição solicitada está fora da elegibilidade deste cadastro.",
         "policy_not_found": "Não encontrei uma política publicada aplicável a esta negociação.",
         "policy_read_required": "Preciso consultar no OKF a política aplicável antes de gerar a proposta.",
         "policy_receipt_mismatch": "A política consultada mudou durante o atendimento. Preciso consultá-la novamente.",
@@ -133,20 +133,29 @@ def _direct_failure(reason: str) -> str:
         "invalid_down_payment": "O valor de entrada informado não é válido para esse parcelamento. Nenhum acordo foi criado.",
         "down_payment_not_allowed": "A política não permite entrada para essa modalidade. Nenhum acordo foi criado.",
         "negotiated_amount_below_minimum": "O total negociado fica abaixo do mínimo permitido pela política. Nenhum acordo foi criado.",
-        "installment_amount_below_minimum": "Essa quantidade de parcelas deixa o valor de uma parcela abaixo do mínimo permitido. Podemos avaliar uma quantidade menor.",
+        "installment_amount_below_minimum": "Essa quantidade de parcelas deixa o valor de uma parcela abaixo do mínimo permitido.",
         "debt_context_required": "Não foi possível confirmar o atraso da dívida para aplicar as condições da proposta.",
         "policy_terms_invalid": "As condições publicadas estão inválidas e não autorizam uma proposta.",
-        "policy_terms_exceeded": "A condição solicitada ultrapassa o limite da política publicada. Informe outra opção.",
+        "policy_terms_exceeded": "A condição solicitada ultrapassa o limite da política publicada.",
         "payment_terms_undefined": "Os meios de pagamento da política ainda não foram definidos.",
         "payment_terms_invalid": "Os meios de pagamento publicados estão inválidos.",
         "payment_method_not_allowed": "O meio de pagamento solicitado não é permitido pela política aplicável.",
         "invalid_financial_value": "O valor informado é inválido.",
-    }.get(
-        reason, "Não foi possível gerar a proposta com segurança. Tente outra condição."
-    )
+    }.get(reason)
+    if message is None:
+        return "Não foi possível gerar a proposta com segurança." + (
+            " Tente outra condição." if invite else ""
+        )
+    if invite and reason in {"customer_eligibility_exceeded", "policy_terms_exceeded"}:
+        return message + " Informe outra opção."
+    if invite and reason == "installment_amount_below_minimum":
+        return message + " Podemos avaliar uma quantidade menor."
+    return message
 
 
-def render_direct_reply(tool_name: str, content: Any) -> str | None:
+def render_direct_reply(
+    tool_name: str, content: Any, *, invite: bool = True
+) -> str | None:
     """Render backend-authorized results without another model call."""
     try:
         payload = json.loads(content) if isinstance(content, str) else content
@@ -171,10 +180,10 @@ def render_direct_reply(tool_name: str, content: Any) -> str | None:
             "minimum_down_payment_amount"
         ):
             return (
-                f"Para essa condição, a entrada mínima é de {payment_quote.brl(payload['minimum_down_payment_amount'])}. "
-                "Você consegue pagar esse valor de entrada?"
+                f"Para essa condição, a entrada mínima é de {payment_quote.brl(payload['minimum_down_payment_amount'])}."
+                + (" Você consegue pagar esse valor de entrada?" if invite else "")
             )
-        return _direct_failure(str(payload.get("reason") or ""))
+        return _direct_failure(str(payload.get("reason") or ""), invite)
     offer = payload["offer"]
     if payload.get("simulated"):
         return payment_quote.preview(offer, payload["method"])
@@ -260,8 +269,27 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
         refused = metadata.get("payment_quote_refused")
-        retry = refused and payment_quote.resumes_refusal(_normalize(text))
-        if not retry and not (
+        normalized = _normalize(text).strip(" .!,")
+        stop = payment_quote.NO_MORE_OFFERS.search(
+            normalized
+        ) and not payment_quote.NO_MORE_OFFERS.sub("", normalized).strip(" .!,;")
+        stop = stop or (
+            (refused or metadata.get("payment_quote_id"))
+            and normalized
+            in {"nao, obrigado", "nao, obrigada", "nao obrigado", "nao obrigada"}
+        )
+        acknowledge = metadata.get("payment_negotiation_closed") and normalized in {
+            "ok",
+            "sim",
+            "certo",
+            "entendi",
+            "entendido",
+            "tudo bem",
+            "obrigado",
+            "obrigada",
+        }
+        retry = refused and payment_quote.resumes_refusal(normalized)
+        if not (stop or acknowledge or retry) and not (
             acceptance
             and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
         ):
@@ -271,6 +299,21 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             allowed is not None and "generate_payment_offer" not in allowed
         ) or "generate_payment_offer" not in registry.enabled_names():
             return None
+        if stop or acknowledge:
+            return {
+                "jump_to": "end",
+                "messages": [
+                    AIMessage(
+                        content="Entendido."
+                        if acknowledge
+                        else "Entendido. Vamos encerrar a negociação por aqui.",
+                        additional_kwargs={
+                            "deterministic_reply": True,
+                            "payment_negotiation_closed": True,
+                        },
+                    )
+                ],
+            }
         key = get_config()["configurable"]["thread_id"]
         pending = SessionStore().read(key).get("pending_payment_quote")
         if not payment_quote.confirmed_quote(messages, user.id, pending):
@@ -362,7 +405,7 @@ class DirectReplyMiddleware(AgentMiddleware):
                 }
             return None
         # Reuse the same renderer and audit metadata for success and terminal failure.
-        result = self.after_agent({"messages": [latest]}, runtime)
+        result = self._tool_reply(latest, state)
         if result:
             return {**result, "jump_to": "end"}
         return None
@@ -374,10 +417,19 @@ class DirectReplyMiddleware(AgentMiddleware):
         messages = state.get("messages", [])
         if not messages or getattr(messages[-1], "type", None) != "tool":
             return None
-        tool_message = messages[-1]
+        return self._tool_reply(messages[-1], state)
+
+    def _tool_reply(self, tool_message, state):
         if getattr(tool_message, "name", None) not in DIRECT_REPLY_TOOLS:
             return None
-        reply = render_direct_reply(tool_message.name, tool_message.content)
+        human = next(
+            (m for m in reversed(state.get("messages", [])) if m.type == "human"), None
+        )
+        last_text = payment_quote.reply_text(human.content) if human else ""
+        declines = payment_quote.NO_MORE_OFFERS.search(_normalize(last_text))
+        reply = render_direct_reply(
+            tool_message.name, tool_message.content, invite=not declines
+        )
         if not reply:
             return None
         key = get_config().get("configurable", {}).get("thread_id")
@@ -396,6 +448,8 @@ class DirectReplyMiddleware(AgentMiddleware):
                 "offer_terms_missing",
             }:
                 quote_metadata["payment_quote_refused"] = True
+                if declines:
+                    quote_metadata["payment_negotiation_closed"] = True
         report = audit_response(reply, session)
         report.update(
             mode="deterministic_backend",
@@ -628,6 +682,11 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
         message.content = _sanitize_identity_request(
             message.content, session, latest_human_text
         )
+        if "nostream" in (
+            getattr(getattr(request, "model", None), "tags", None) or []
+        ) and payment_quote.NO_MORE_OFFERS.search(_normalize(latest_human_text)):
+            message.content = payment_quote.without_sales_invitation(message.content)
+            message.additional_kwargs["payment_negotiation_closed"] = True
         report = audit_response(
             message.content, session, tool_messages=request.messages
         )
@@ -774,12 +833,26 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             )
         ]
         tool_names = {tool.name for tool in tools}
+        overrides = {}
         if "generate_payment_offer" in tool_names:
+            if payment_quote.NO_MORE_OFFERS.search(
+                _normalize(_latest_human_text(request))
+            ):
+                # Emit the audited final message once. Provisional tokens can contain an invitation.
+                model = request.model
+                overrides["model"] = model.model_copy(
+                    update={"tags": [*(model.tags or []), "nostream"]}
+                )
             quote_rule = (
                 "\nPara cotar condições pessoais, use generate_payment_offer após validar "
                 "a identidade. Só apresente os valores calculados pela ferramenta. Se "
                 "faltar política aplicável, informe a indisponibilidade da condição. "
-                "Solicite e-mail para a proposta e apresente o código somente após created=true."
+                "Solicite e-mail para a proposta e apresente o código somente após created=true. "
+                "Se o cliente pedir uma condição específica e disser que não quer alternativas, "
+                "consulte somente a condição pedida. Se for inviável, explique o motivo e finalize "
+                "na mesma resposta, sem contraproposta, convite para retomar ou pergunta. Não afirme que "
+                "registrou a preferência. Se quiser "
+                "parar, acolha e encerre. Se recusar uma opção mas pedir outra, atenda ao novo pedido."
             )
             content = (
                 content + quote_rule
@@ -794,6 +867,7 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 else [*content, {"type": "text", "text": FAQ_INSTRUCTION}]
             )
         return request.override(
+            **overrides,
             **({"messages": [*request.messages, *evidence]} if evidence else {}),
             tools=tools,
             system_message=message.model_copy(update={"content": content}),

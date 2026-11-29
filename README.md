@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.22.1)
+# Agent Runtime — OKF simulator (0.22.2)
+
+## 0.22.2 — encerramento a pedido do cliente
+
+O cliente pode encerrar a negociação ou pedir que o agente consulte apenas uma
+condição. Se ela for recusada e o cliente dispensou alternativas, o agente explica
+o motivo e encerra a resposta. Nesse turno, o chat exibe o texto após a revisão
+para evitar mostrar uma contraproposta durante o streaming. O cliente pode retomar
+depois com um novo pedido.
 
 ## 0.22.1 — continuidade após uma condição recusada
 

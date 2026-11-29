@@ -86,6 +86,46 @@ def reply_text(content) -> str:
     return " ".join(content.casefold().split()) if isinstance(content, str) else ""
 
 
+# Match a refusal of negotiation itself. Declining Pix or a specific offer
+# still leaves the customer's request for another option or information open.
+NO_MORE_OFFERS = re.compile(
+    r"\b(?:eu )?(?:nao (?:quero|desejo|preciso de) (?:mais )?(?:negociar|"
+    r"continuar (?:a |esta |essa )?negociacao|alternativas|contrapropostas?|ofertas|propostas|condicoes|opcoes|"
+    r"(?:outr[ao]s?|nov[ao]s?|nenhuma?) (?:condic(?:ao|oes)|propostas?|ofertas?|opcoes|opcao|alternativas?))"
+    r"|(?:pode|quero|prefiro) (?:encerrar|parar) (?:a |esta |essa )?negociacao)"
+    r"(?: (?:por enquanto|agora|hoje))?(?:,? (?:por favor|obrigad[oa]))?(?=[.!;,]|$)"
+)
+
+
+# A policy explanation can be followed by a sales invitation even without a question mark.
+_INVITATION = re.compile(
+    r"(?<!n[ãa]o )\b(?:(?:caso|se) (?:tenha interesse|queira|quiser|desej[ae]r?|preferir)|"
+    r"(?:permane[çc]o|fico|estou) [àa] disposi[çc][ãa]o|"
+    r"(?:podemos|posso|que tal|gostaria de|voc[êe] (?:quer|prefere|gostaria)) "
+    r"(?:lhe |te )?(?:oferecer|seguir|avaliar|simular|consultar|verificar|prosseguir|negociar|apresentar)|"
+    r"(?:como|deseja|quer) (?:deseja |prefere )?(?:seguir|prosseguir|continuar)|"
+    r"(?:uma |outra )?alternativa (?:seria|[ée])|(?:tamb[ée]m |ainda )?posso oferecer)\b",
+    re.IGNORECASE,
+)
+
+
+def without_sales_invitation(text: str) -> str:
+    sentences = re.split(r"(?<=[.!?])(?=\s)|(?=\n\n)", text)
+    kept = []
+    for sentence in sentences:
+        match = _INVITATION.search(sentence)
+        if match is None:
+            kept.append(sentence)
+            continue
+        before = sentence[: match.start()].rstrip(" ,;:")
+        before = re.sub(
+            r"[,;:]? (?:mas|por[ée]m|ent[ãa]o)$", "", before, flags=re.I
+        ).rstrip()
+        if before.strip() and not before.lstrip().casefold().startswith("como voc"):
+            kept.append(before + ".")
+    return "".join(kept).strip() or "Entendido. Vamos encerrar a negociação por aqui."
+
+
 def acceptance(text):
     return re.fullmatch(
         r"(?:sim[, ]+)?(?:confirmo|aceito)(?P<subject> (?:o|este|esse) acordo| (?:a|esta|essa) proposta)?[.!]?",
