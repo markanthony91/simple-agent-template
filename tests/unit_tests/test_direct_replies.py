@@ -108,6 +108,15 @@ def test_direct_failures_never_expose_financial_values():
     assert "consultar no OKF" in unread
 
 
+def test_minimum_installment_explains_limit_and_respects_declined_alternatives():
+    result = {"created": False, "reason": "installment_amount_below_minimum"}
+    ordinary = render_direct_reply("generate_payment_offer", result)
+    declined = render_direct_reply("generate_payment_offer", result, invite=False)
+    assert "mínimo" in declined
+    assert "menor" not in declined
+    assert ordinary.count("Podemos avaliar uma quantidade menor.") == 1
+
+
 def test_identity_result_returns_to_model_for_workflow_response(isolated):
     @tool("verify_and_get_customer")
     def synthetic_identity() -> str:

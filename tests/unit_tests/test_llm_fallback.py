@@ -242,6 +242,7 @@ async def test_fallback_boundaries_with_actual_http_stream(
 
 def test_sync_fallback_and_primary_selection(connections):
     class Request:
+        model = SimpleNamespace(tags=["nostream"])
         runtime = SimpleNamespace(
             context={"llm_integration": {"primary": "external", "fallback": "lovable"}}
         )
@@ -253,6 +254,7 @@ def test_sync_fallback_and_primary_selection(connections):
 
     def handler(request):
         calls.append(request.model.model_name)
+        assert "nostream" in request.model.tags
         if len(calls) == 1:
             raise APIConnectionError(
                 request=httpx.Request("POST", "https://external.invalid")

@@ -5,15 +5,21 @@ import re
 
 import pytest
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from simple_agent import llm_fallback
 from simple_agent.services.session_store import SessionStore
-from simple_agent.tool_middleware import direct_reply, payment_confirmation
+from simple_agent.tool_middleware import (
+    direct_reply,
+    filter_enabled_tools,
+    payment_confirmation,
+)
 from simple_agent.tools.payment_tools import generate_payment_offer
 from tests.unit_tests.test_direct_replies import CountingModel
 from tests.unit_tests.test_offer_scenarios import prepared
 from tests.unit_tests.test_pilot_journeys import PATH
+from .test_mixed_portfolio_graph_journeys import ScriptedModel, say
 
 
 def quote_request(ident, **terms):
@@ -34,21 +40,8 @@ def quote_request(ident, **terms):
     )
 
 
-@pytest.mark.parametrize("next_topic", ["different_payment", "faq"])
-def test_refused_quote_only_reopens_for_a_specific_request(isolated, next_topic):
-    rt = prepared(isolated, "refusal-journey")
-    normal_reply = (
-        quote_request("new-terms")
-        if next_topic == "different_payment"
-        else AIMessage(content="Para horários, consulte o canal de atendimento.")
-    )
-    model = CountingModel(
-        responses=[
-            quote_request("denied", discount_percentage="90"),
-            normal_reply,
-            AIMessage(content="Continuamos falando do horário de atendimento."),
-        ]
-    )
+def conversation(rt, *responses):
+    model = CountingModel(responses=list(responses))
     graph = create_agent(
         model=model,
         tools=[generate_payment_offer],
@@ -61,6 +54,23 @@ def test_refused_quote_only_reopens_for_a_specific_request(isolated, next_topic)
             "messages"
         ]
 
+    return model, turn
+
+
+@pytest.mark.parametrize("next_topic", ["different_payment", "faq"])
+def test_refused_quote_only_reopens_for_a_specific_request(isolated, next_topic):
+    rt = prepared(isolated, "refusal-journey")
+    normal_reply = (
+        quote_request("new-terms")
+        if next_topic == "different_payment"
+        else AIMessage(content="Para horários, consulte o canal de atendimento.")
+    )
+    model, turn = conversation(
+        rt,
+        quote_request("denied", discount_percentage="90"),
+        normal_reply,
+        AIMessage(content="Continuamos falando do horário de atendimento."),
+    )
     messages = turn("Quero 90% de desconto à vista no Pix.")
     denied = json.loads(messages[-2].content)
     assert denied["reason"] == "policy_terms_exceeded"
@@ -106,4 +116,156 @@ def test_refused_quote_only_reopens_for_a_specific_request(isolated, next_topic)
         assert messages[-1].content == "Continuamos falando do horário de atendimento."
     assert model.calls == (2 if next_topic == "different_payment" else 3)
     state = SessionStore().read("refusal-journey")
+    assert not any(state[k] for k in ("offers", "agreements", "payments", "deliveries"))
+
+
+def test_check_exact_terms_without_inviting_an_alternative(isolated):
+    rt = prepared(isolated, "exact-terms")
+    model, turn = conversation(rt, quote_request("exact", discount_percentage="90"))
+    messages = turn(
+        [
+            {
+                "type": "text",
+                "text": "Simule à vista no Pix com exatamente 90% de desconto.",
+            },
+            {
+                "type": "text",
+                "text": "Se a política não permitir, diga isso. Não quero outra condição por enquanto.",
+            },
+        ]
+    )
+    outcomes = [json.loads(m.content) for m in messages if m.type == "tool"]
+    assert [result["reason"] for result in outcomes] == ["policy_terms_exceeded"]
+    assert model.calls == 1
+    text = messages[-1].content.casefold()
+    assert "política" in text
+    assert not re.search(r"\?|outr[ao]|podemos|informe|confirme|r\$|e-?mail", text)
+    previous_length = len(messages)
+    messages = turn("Ok")
+    assert model.calls == 1
+    assert not any(m.type == "tool" for m in messages[previous_length:])
+    assert not re.search(r"\?|outr[ao]|podemos|informe", messages[-1].content, re.I)
+    state = SessionStore().read("exact-terms")
+    assert not any(state[k] for k in ("offers", "agreements", "payments", "deliveries"))
+
+
+@pytest.mark.parametrize(
+    "refusal,next_topic",
+    [
+        ("Não quero outra condição por enquanto.", "different_payment"),
+        ("Não, obrigada.", "faq"),
+        ("Pode encerrar a negociação.", "different_payment"),
+    ],
+)
+def test_decline_after_preview_and_resume_only_on_new_request(
+    isolated, refusal, next_topic
+):
+    rt = prepared(isolated, "closed-quote")
+    answer = "O atendimento funciona das 9h às 18h."
+    fresh_response = (
+        quote_request("requested-boleto", method="boleto")
+        if next_topic == "different_payment"
+        else AIMessage(content=answer)
+    )
+    model, turn = conversation(rt, quote_request("first-pix"), fresh_response)
+    messages = turn("Simule à vista no Pix sem desconto.")
+    assert json.loads(messages[-2].content)["simulated"]
+    previous_length = len(messages)
+    messages = turn(refusal)
+    assert model.calls == 1
+    assert not any(m.type == "tool" for m in messages[previous_length:])
+    assert messages[-1].content.strip()
+    assert not re.search(r"\?|outr[ao]|podemos|r\$|e-?mail", messages[-1].content, re.I)
+    if next_topic == "different_payment":
+        messages = turn("Não quero Pix, quero simular à vista no boleto.")
+        simulation = json.loads(messages[-2].content)
+        assert simulation["simulated"] and simulation["method"] == "boleto"
+    else:
+        messages = turn("Qual é o horário de atendimento?")
+        assert messages[-1].content == answer
+    assert model.calls == 2
+    state = SessionStore().read("closed-quote")
+    assert not any(state[k] for k in ("offers", "agreements", "payments", "deliveries"))
+
+
+def test_two_sentence_closure_after_a_model_reply_then_acknowledgement(isolated):
+    rt = prepared(isolated, "generated-reply")
+    opening = "Podemos consultar as condições. O que deseja avaliar?"
+    model, turn = conversation(rt, AIMessage(content=opening))
+    messages = turn("Você faz negociação?")
+    assert messages[-1].content == opening
+    previous_length = len(messages)
+    for text in ["Não quero outra condição. Pode encerrar a negociação.", "Obrigado"]:
+        messages = turn(text)
+        assert model.calls == 1
+        assert not any(m.type == "tool" for m in messages[previous_length:])
+        assert messages[-1].additional_kwargs.get("payment_negotiation_closed")
+        assert not re.search(r"\?|outr[ao]|podemos|informe", messages[-1].content, re.I)
+    state = SessionStore().read("generated-reply")
+    assert not any(state[k] for k in ("offers", "agreements", "payments", "deliveries"))
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "A política não permite o desconto solicitado.",
+        "Não posso oferecer esse desconto.",
+    ],
+)
+def test_generated_refusal_is_safe_in_stream_and_final_message(
+    isolated, monkeypatch, reason
+):
+    class StreamingModel(ScriptedModel):
+        def _stream(self, *args, **kwargs):
+            for chunk in super()._stream(*args, **kwargs):
+                if chunk.message.chunk_position == "last":
+                    chunk.message.response_metadata["finish_reason"] = "stop"
+                yield chunk
+
+    rt = prepared(isolated, "streamed-refusal")
+    unwanted = "Caso tenha interesse, posso consultar outras opções de pagamento."
+    answer = "O atendimento funciona das nove às dezoito horas."
+    model = StreamingModel(messages=iter([say(f"{reason} {unwanted}"), say(answer)]))
+    monkeypatch.setattr(llm_fallback, "create_llm", lambda *args: model)
+    graph = create_agent(
+        model=model,
+        tools=[generate_payment_offer],
+        middleware=[
+            filter_enabled_tools,
+            llm_fallback.LLMFallbackMiddleware(),
+            payment_confirmation,
+            direct_reply,
+        ],
+        checkpointer=InMemorySaver(),
+    )
+
+    def stream_turn(question):
+        tokens = []
+        final = None
+        for mode, event in graph.stream(
+            {"messages": [HumanMessage(content=question)]},
+            rt.config,
+            stream_mode=["messages", "values"],
+        ):
+            if mode == "messages":
+                message, _ = event
+                if isinstance(message, AIMessageChunk) and message.content:
+                    tokens.append(message.content)
+            elif mode == "values":
+                final = event["messages"][-1]
+        return tokens, final
+
+    tokens, final = stream_turn(
+        "A política permite exatamente 25% de desconto? Não quero outra condição por enquanto."
+    )
+    assert final.content == reason
+    assert "".join(tokens) in ("", reason)
+    assert final.additional_kwargs["payment_negotiation_closed"]
+    _, acknowledged = stream_turn("Ok")
+    assert acknowledged.additional_kwargs["payment_negotiation_closed"]
+    tokens, final = stream_turn("Qual é o horário de atendimento?")
+    assert final.content == answer
+    assert len(tokens) > 1 and "".join(tokens) == answer
+    assert not final.additional_kwargs.get("payment_negotiation_closed")
+    state = SessionStore().read("streamed-refusal")
     assert not any(state[k] for k in ("offers", "agreements", "payments", "deliveries"))
