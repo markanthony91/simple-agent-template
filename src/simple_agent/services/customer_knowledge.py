@@ -41,7 +41,7 @@ def customer_knowledge(state: dict, *, institution_root: bool = False) -> dict:
         raw_pilot = (
             type(scope) is int
             and scope > 1
-            and os.environ.get("OKF_RAW_PILOT_SCOPE_ID") == str(scope)
+            and str(scope) in [item.strip() for item in os.getenv("OKF_RAW_PILOT_SCOPE_ID", "").split(",")]
         )
         institutions = []
         if raw_pilot and key(institution):
@@ -60,8 +60,8 @@ def customer_knowledge(state: dict, *, institution_root: bool = False) -> dict:
         if key(institution) and key(product):
             for companies in children("", "COMPANIES"):
                 for operator in children(companies, company):
-                    for institutions in children(operator, "INSTITUTIONS"):
-                        for creditor in children(institutions, institution):
+                    for institution_group in children(operator, "INSTITUTIONS"):
+                        for creditor in children(institution_group, institution):
                             for directory in children(creditor, product):
                                 matches.append((Path(operator).name, directory))
                                 if len(matches) > 1:
@@ -70,6 +70,8 @@ def customer_knowledge(state: dict, *, institution_root: bool = False) -> dict:
         context["okf_context_status"] = "not_found"
         if matches:
             matched_company, directory = matches[0]
+            if raw_pilot and institution_root:
+                directory = Path(directory).parent.as_posix()
             context.update(
                 company=company or matched_company,
                 company_source="customer" if company else "okf_snapshot",
