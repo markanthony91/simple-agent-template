@@ -32,6 +32,8 @@ O piloto do escopo 7 usa `OKF_RAW_PILOT_SCOPE_ID=7` para buscar na raiz da insti
 
 Em 28/11/2026 foi ajustada a variável do piloto RAW no serviço de expansão. O Railway aplicou a mesma imagem do deployment anterior. No deployment `9a220417-935c-4d5e-88d2-c5c1ec0ce2a8` do worker e no `febf7dbd-9441-4d5c-b2b5-ce7cb5b9f67c` da origem, o endpoint `/info` retornou 200. Uma consulta de leitura com o estado da mesma sessão do escopo 7 resolveu `INSTITUTIONS/aurora-sintetica` nas duas instâncias. A busca por “horário de atendimento” retornou os mesmos dez resultados na mesma ordem. Ambas rejeitaram uma busca direcionada a outra instituição. O teste exercitou a navegação e a busca com um snapshot já existente.
 
+A variável de leitura institucional aceita uma lista de escopos (por exemplo, `2,7`). Use o mesmo valor na origem e na expansão. Na árvore `COMPANIES/<empresa>/INSTITUTIONS/<instituição>/<produto>/`, a navegação institucional parte da instituição após identificar um produto compatível e único. A FAQ pública tem configuração própria.
+
 ## Ensaio local reproduzível
 
 Com PostgreSQL e Redis descartáveis, configure `OSS_REDIS_TEST_DATABASE_URL` e `OSS_REDIS_TEST_URL`. Execute `python -m pytest -q tests/unit_tests/test_shared_worker_storage.py tests/integration_tests/test_shared_worker_storage.py`.

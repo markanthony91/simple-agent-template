@@ -242,3 +242,22 @@ def test_raw_institution_lookup_requires_unique_institution(isolated, monkeypatc
     result = customer_knowledge(session, institution_root=True)
     assert result["okf_context_status"] == "ambiguous"
     assert result["okf_directory"] is None
+
+
+@pytest.mark.parametrize("scope", [2, 7])
+def test_multiple_authorized_scopes_support_canonical_and_company_layouts(isolated, monkeypatch, scope):
+    monkeypatch.setenv("OKF_RAW_PILOT_SCOPE_ID", "2, 7")
+    primary = "INSTITUTIONS/usedigi"
+    legacy = "COMPANIES/usedigi/" + primary
+    for base in (primary, legacy):
+        files = {"index.md": "# OKF", f"{base}/Consignado/index.md": "# Consignado"}
+        snapshot = isolated.import_bundle("usados", "0.2", files)["bundle_id"]
+        session = {**state(snapshot, institution="UseDigi", company="usedigi", product="Consignado"),
+                   "portfolio_scope_id": scope}
+        assert customer_knowledge(session, institution_root=True)["okf_directory"] == base
+        assert customer_knowledge(session)["okf_directory"] == base + "/Consignado"
+        other = {**session, "portfolio_scope_id": 5}
+        expected = base + "/Consignado" if base == legacy else None
+        assert customer_knowledge(other, institution_root=True)["okf_directory"] == expected
+        wrong = {**session, "fixture": {**session["fixture"], "institution": "Other"}}
+        assert customer_knowledge(wrong, institution_root=True)["okf_directory"] is None
