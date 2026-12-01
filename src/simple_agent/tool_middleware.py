@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage, RemoveMessage, SystemMessage, Too
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from simple_agent.services import payment_quote
+from simple_agent.services.payment_options import modality_reply, payment_options
 from simple_agent.services.tool_registry import ToolRegistry
 from simple_agent.tool_observability import (
     extract_trace_ids,
@@ -170,7 +171,7 @@ def _direct_failure(reason: str, invite: bool) -> str:
 
 
 def render_direct_reply(
-    tool_name: str, content: Any, *, invite: bool = True
+    tool_name: str, content: Any, *, invite: bool = True, natural: bool = False
 ) -> str | None:
     """Render backend-authorized results without another model call."""
     try:
@@ -218,7 +219,9 @@ def render_direct_reply(
         return _direct_failure(str(payload.get("reason") or ""), invite)
     offer = payload["offer"]
     if payload.get("simulated"):
-        return payment_quote.preview(offer, payload["method"])
+        return payment_quote.preview(
+            offer, payload["method"], natural=natural, invite=invite
+        )
     payment = payload["payment"]
     return payment_quote.summary(offer, payment["method"]) + (
         f"\n\nCódigo dummy: {payment['payment_code']}\n\n"
@@ -300,6 +303,8 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         metadata = (
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
+        if result := self._fastcollect_modality(runtime, text, metadata):
+            return result
         refused = metadata.get("payment_quote_refused")
         entry = (
             metadata.get("fastcollect_entry_terms")
@@ -307,6 +312,14 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             else None
         )
         normalized = _normalize(text).strip(" .!,")
+        natural = metadata.get(
+            "payment_quote_id"
+        ) and payment_quote.natural_quote_acceptance(text)
+        decline_quote = metadata.get("payment_quote_id") and normalized in {
+            "nao",
+            "nao quero",
+            "nao quero seguir",
+        }
         stop = payment_quote.NO_MORE_OFFERS.search(
             normalized
         ) and not payment_quote.NO_MORE_OFFERS.sub("", normalized).strip(" .!,;")
@@ -334,7 +347,15 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             limit_reply = payment_quote.installment_limit_reply(
                 metadata.get("installment_limit")
             )
-        if not (stop or acknowledge or retry or limit_reply or entry) and not (
+        if not (
+            stop
+            or acknowledge
+            or retry
+            or limit_reply
+            or entry
+            or natural
+            or decline_quote
+        ) and not (
             acceptance
             and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
         ):
@@ -344,6 +365,13 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             allowed is not None and "generate_payment_offer" not in allowed
         ) or "generate_payment_offer" not in registry.enabled_names():
             return None
+        session = None
+        if natural or decline_quote:
+            key = get_config()["configurable"]["thread_id"]
+            session = SessionStore().read(key)
+            if not payment_quote.fastcollect_web_demo(session):
+                return None
+            stop = stop or decline_quote
         if limit_reply:
             return {
                 "jump_to": "end",
@@ -374,7 +402,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 ],
             }
         key = get_config()["configurable"]["thread_id"]
-        session = SessionStore().read(key)
+        session = session or SessionStore().read(key)
         if entry:
             if not payment_quote.fastcollect_web_demo(session):
                 return None
@@ -389,7 +417,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 }
             )
         pending = session.get("pending_payment_quote")
-        if not payment_quote.confirmed_quote(messages, user.id, pending):
+        if not payment_quote.confirmed_quote(
+            messages,
+            user.id,
+            pending,
+            natural=payment_quote.fastcollect_web_demo(session),
+        ):
             if metadata.get("payment_agreement_created"):
                 text = "O acordo desta proposta já foi registrado."
             else:
@@ -416,6 +449,101 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             "discount_percentage": pending.get("requested_discount"),
         }
         return self._call_payment(args)
+
+    def _fastcollect_modality(self, runtime, text, metadata):
+        choice = re.fullmatch(
+            r"(?:(?:(?:quero pagar|vou pagar|prefiro|pagar|pagamento) )?"
+            r"(?P<cash>[àa] vista)|(?:(?:quero pagar|vou pagar|prefiro|pagar|quero) )?"
+            r"(?:parcelado|parcelar))[.!]?",
+            text,
+        )
+        previous = metadata.get("fastcollect_modality")
+        if not choice and not isinstance(previous, dict):
+            return None
+        scope = portfolio_context(runtime)
+        if not scope or scope[0] != 5:
+            return None
+        required = {"okf_read", "generate_payment_offer"}
+        allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
+        if not required <= registry.enabled_names() or (
+            allowed is not None and not required <= allowed
+        ):
+            return None
+        key = get_config().get("configurable", {}).get("thread_id")
+        sessions = SessionStore()
+        if not key or not sessions.exists(key):
+            return None
+        session = sessions.read(key)
+        if (
+            not payment_quote.fastcollect_web_demo(session)
+            or session.get("portfolio_tenant_id") != scope[1]
+            or not session.get("identity_verified")
+            or session.get("unbound_session")
+            or session.get("pending_payment_quote")
+            or session.get("agreements")
+        ):
+            return None
+        if choice:
+            kind = "cash" if choice["cash"] else "installment"
+            options = payment_options(session, kind)
+            if not options:
+                return None
+            with sessions.transaction(key) as current:
+                if (
+                    not current.get("identity_verified")
+                    or current.get("snapshot_id") != options["receipt"]["snapshot_id"]
+                ):
+                    return None
+                current["receipts"][options["policy_path"]] = options["receipt"]
+            return {
+                "jump_to": "end",
+                "messages": [
+                    AIMessage(
+                        content=modality_reply(options),
+                        response_metadata={"finish_reason": "stop"},
+                        additional_kwargs={"fastcollect_modality": options},
+                    )
+                ],
+            }
+        path = previous.get("policy_path")
+        receipt = previous.get("receipt")
+        if (
+            not isinstance(receipt, dict)
+            or not isinstance(path, str)
+            or receipt != session.get("receipts", {}).get(path)
+            or (receipt.get("snapshot_id") != session.get("snapshot_id"))
+        ):
+            return None
+        methods = previous["methods"]
+        kind = previous["payment_type"]
+        if kind == "cash":
+            confirmed = re.fullmatch(
+                r"(?:(?:prefiro|quero|pode ser) (?:no |via )?)?(pix|boleto)[.!]?",
+                text,
+            )
+            if not confirmed or confirmed[1] not in methods:
+                return None
+            method = confirmed[1]
+            count = 1
+        else:
+            confirmed = re.fullmatch(
+                r"(?:em )?([1-9][0-9]{0,2})(?:\s*(?:x|vezes|pagamentos|parcelas))?[.!]?",
+                text,
+            )
+            if not confirmed or len(methods) != 1:
+                return None
+            method = methods[0]
+            count = int(confirmed[1])
+            if not 2 <= count <= previous["installments"]:
+                return None
+        return self._call_payment(
+            {
+                "payment_type": kind,
+                "method": method,
+                "policy_path": path,
+                "installments": count,
+            }
+        )
 
     @staticmethod
     def _call_payment(args: dict) -> dict[str, Any]:
@@ -504,13 +632,16 @@ class DirectReplyMiddleware(AgentMiddleware):
         )
         last_text = payment_quote.reply_text(human.content) if human else ""
         declines = payment_quote.NO_MORE_OFFERS.search(_normalize(last_text))
+        key = get_config().get("configurable", {}).get("thread_id")
+        session = SessionStore().read(key)
         reply = render_direct_reply(
-            tool_message.name, tool_message.content, invite=not declines
+            tool_message.name,
+            tool_message.content,
+            invite=not declines,
+            natural=payment_quote.fastcollect_web_demo(session),
         )
         if not reply:
             return None
-        key = get_config().get("configurable", {}).get("thread_id")
-        session = SessionStore().read(key)
         quote_metadata = {}
         if tool_message.name == "generate_payment_offer":
             payload = json.loads(tool_message.content)
@@ -808,6 +939,11 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
             _normalize(_plain_text(message.content))
         ):
             message.content = "Ainda preciso confirmar as condições da proposta. Qual condição de pagamento você quer avaliar?"
+        if payment_quote.fastcollect_web_demo(session) and re.search(
+            r"\bconfirmo\s+o\s+acordo\b",
+            _normalize(_plain_text(message.content)),
+        ):
+            message.content = "Qual condição de pagamento você quer avaliar?"
         if not isinstance(message.content, str):
             continue
         message.content = _sanitize_identity_request(
@@ -1046,8 +1182,11 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     "chame generate_payment_offer antes de pedir o e-mail. Se a ferramenta pedir "
                     "uma entrada e o cliente aceitar o valor, chame-a novamente com o mesmo "
                     "prazo e meio e a entrada aceita. Quando created=true, o resumo final e o "
-                    "pedido de e-mail já são apresentados pelo Runtime. Se o cliente pediu "
-                    "só uma simulação, apresente a prévia e aguarde o aceite."
+                    "pedido de e-mail já são apresentados pelo Runtime. Se o cliente perguntou "
+                    "sobre desconto, só afirme se há desconto depois do cálculo da ferramenta. "
+                    "Se for preciso escolher o meio antes do cálculo, pergunte pelo meio. "
+                    "A prévia e a pergunta de aceite são apresentadas pelo Runtime. "
+                    "Nunca peça que o cliente digite uma frase específica de confirmação."
                 )
             content = (
                 content + quote_rule

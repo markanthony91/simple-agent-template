@@ -69,6 +69,96 @@ def conversation(rt, *responses, guard=False):
 
 
 @pytest.mark.parametrize(
+    "method,acceptance", [("pix", "Pode seguir"), ("boleto", "Sim")]
+)
+def test_fastcollect_discount_question_uses_short_quote_and_natural_acceptance(
+    isolated, method, acceptance
+):
+    key = "fastcollect-discount-question"
+    rt = prepared(isolated, key)
+    with SessionStore().transaction(key) as state:
+        state.update(
+            portfolio_scope_id=5, name_context={"provided": True, "source": "form"}
+        )
+        state["fixture"]["debt"]["current_amount"] = "1200.00"
+    model, turn = conversation(
+        rt,
+        say("Você prefere Pix ou boleto?"),
+        say("Posso verificar o desconto depois de saber o meio. Pix ou boleto?"),
+        quote_request("discount-quote", method=method),
+        guard=True,
+    )
+    # A previous choice of cash cannot authorize terms after a new discount question.
+    turn("Quero pagar à vista")
+    turn("a vista eu tenho desconto ?")
+    quoted = turn(f"pode ser {method}")
+    tool = json.loads(quoted[-2].content)
+    assert not tool["created"] and tool["simulated"]
+    assert "R$ 1.200,00" in quoted[-1].content
+    assert "sem desconto. Quer seguir com esse valor?" in quoted[-1].content
+    assert "Confirmo o acordo" not in quoted[-1].content
+    assert "Resumo da sua negociação" not in quoted[-1].content
+    assert_no_financial_action(key)
+
+    accepted = turn(acceptance)
+    result = json.loads(accepted[-2].content)
+    assert (
+        result["created"] and result["offer"]["offer_id"] == tool["offer"]["offer_id"]
+    )
+    assert result["payment"]["method"] == method and result["payment"]["is_simulation"]
+    assert accepted[-1].content.count("Resumo da sua negociação") == 1
+    assert model.calls == 3
+
+
+@pytest.mark.parametrize("answer", ["Não", "Sim, se conseguir desconto"])
+def test_fastcollect_installment_simulation_requires_unconditional_acceptance(
+    isolated, answer
+):
+    key = "fastcollect-installment-simulation"
+    rt = prepared(isolated, key)
+    with SessionStore().transaction(key) as state:
+        state.update(
+            portfolio_scope_id=5, name_context={"provided": True, "source": "form"}
+        )
+    params = {"payment_type": "installment", "method": "boleto", "installments": 2}
+    model, turn = conversation(
+        rt, quote_request("simulated", **params), quote_request("attempted", **params)
+    )
+    messages = turn("Só simule em 2 vezes no boleto.")
+    assert json.loads(messages[-2].content)["simulated"]
+    assert "Quer seguir nessas condições?" in messages[-1].content
+    assert "Confirmo o acordo" not in messages[-1].content
+    assert_no_financial_action(key)
+
+    rejected = turn(answer)
+    assert_no_financial_action(key)
+    if answer == "Não":
+        assert "encerrar a negociação" in rejected[-1].content
+        assert model.calls == 1
+    else:
+        assert json.loads(rejected[-2].content)["simulated"]
+        assert model.calls == 2
+        result = turn("Sim, pode prosseguir.")
+        assert json.loads(result[-2].content)["created"]
+        assert model.calls == 2
+
+
+def test_fastcollect_unvalidated_model_reply_cannot_require_the_legacy_phrase(isolated):
+    key = "fastcollect-block-legacy-phrase"
+    rt = prepared(isolated, key)
+    with SessionStore().transaction(key) as state:
+        state.update(
+            portfolio_scope_id=5, name_context={"provided": True, "source": "form"}
+        )
+    model, turn = conversation(
+        rt, say("Para fechar, responda “Confirmo o acordo”."), guard=True
+    )
+    assert "Confirmo o acordo" not in turn("Quais as opções?")[-1].content
+    assert model.calls == 1
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize(
     "premature_email",
     [
         None,
