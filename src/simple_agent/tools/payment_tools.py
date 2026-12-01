@@ -21,6 +21,7 @@ from simple_agent.services.channel_console import ChannelConsoleError, request_j
 from simple_agent.services.offer_policy import (
     CanonicalPolicyRequired,
     DownPaymentRequired,
+    InstallmentLimitExceeded,
     policy_document_scope,
 )
 from simple_agent.services.payment_quote import confirmed_quote
@@ -182,6 +183,11 @@ def generate_payment_offer(
                         "canonical_policy_path": exc.path,
                     }
                 )
+            except InstallmentLimitExceeded as exc:
+                refusal = {"created": False, "reason": str(exc)}
+                if state.get("portfolio_scope_id") == 5:
+                    refusal["installment_limit"] = exc.limit
+                return _json(refusal)
             except (KeyError, ValueError, ArithmeticError) as exc:
                 reason = (
                     "policy_terms_undefined" if isinstance(exc, KeyError) else str(exc)

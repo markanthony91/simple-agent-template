@@ -154,6 +154,24 @@ def resumes_refusal(text: str) -> bool:
     return bool(words) and _CONTINUATION_WORDS.issuperset(words)
 
 
+def installment_limit_reply(limit) -> str | None:
+    if not isinstance(limit, dict):
+        return None
+    total = limit.get("max_payments")
+    entry = limit.get("entry_required")
+    if type(total) is not int or not 1 <= total <= 360 or type(entry) is not bool:
+        return None
+    unit = "pagamento" if total == 1 else "pagamentos"
+    text = f"Para este contrato, o limite é de {total} {unit} no total."
+    if entry and total > 1:
+        remaining = total - 1
+        unit = "parcela" if remaining == 1 else "parcelas"
+        return (
+            f"{text} A entrada é o primeiro pagamento, seguida de {remaining} {unit}."
+        )
+    return f"{text} Se houver entrada, ela conta como um dos pagamentos."
+
+
 def confirmed_quote(messages, message_id, pending) -> bool:
     """Only a standalone affirmative following the server-rendered terms can settle."""
     if not pending or not message_id:

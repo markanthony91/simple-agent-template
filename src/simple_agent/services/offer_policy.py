@@ -64,6 +64,12 @@ class DownPaymentRequired(ValueError):
         self.minimum = format(minimum, ".2f")
 
 
+class InstallmentLimitExceeded(ValueError):
+    def __init__(self, max_payments: int, entry_required: bool):
+        super().__init__("policy_terms_exceeded")
+        self.limit = {"max_payments": max_payments, "entry_required": entry_required}
+
+
 def require_canonical_policy(
     state: dict, source: str, content_hash: str, metadata: dict
 ) -> None:
@@ -374,7 +380,6 @@ def validate_policy(
         payment_type not in policy["payment_types"]
         or type(count) is not int
         or count < 1
-        or count > max_installments
         or discount > maximum
         or (
             ("discount_tiers" in policy or "by_payment_type" in policy)
@@ -382,6 +387,10 @@ def validate_policy(
             and discount > offered
         )
     ):
+        raise ValueError("policy_terms_exceeded")
+    if count > max_installments:
+        if payment_type == "installment":
+            raise InstallmentLimitExceeded(max_installments, entry_required)
         raise ValueError("policy_terms_exceeded")
     # Compare the smallest actual installment after cent rounding, not an average.
     total = (

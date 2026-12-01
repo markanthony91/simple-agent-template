@@ -184,6 +184,14 @@ def render_direct_reply(
     if tool_name != "generate_payment_offer":
         return None
     if not payload.get("created") and not payload.get("simulated"):
+        if payload.get("reason") == "policy_terms_exceeded" and (
+            limit := payment_quote.installment_limit_reply(
+                payload.get("installment_limit")
+            )
+        ):
+            return limit + (
+                " Você quer avaliar uma condição dentro desse limite?" if invite else ""
+            )
         if payload.get("reason") == "down_payment_required" and payload.get(
             "minimum_down_payment_amount"
         ):
@@ -297,7 +305,15 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             "obrigada",
         }
         retry = refused and payment_quote.resumes_refusal(normalized)
-        if not (stop or acknowledge or retry) and not (
+        limit_reply = None
+        if refused and re.fullmatch(
+            r"(?:e )?(?:qual (?:(?:e|seria) )?o (?:limite|maximo)(?: de parcelas)?|quantas parcelas(?: no maximo)?)",
+            normalized.rstrip("? "),
+        ):
+            limit_reply = payment_quote.installment_limit_reply(
+                metadata.get("installment_limit")
+            )
+        if not (stop or acknowledge or retry or limit_reply) and not (
             acceptance
             and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
         ):
@@ -307,6 +323,20 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             allowed is not None and "generate_payment_offer" not in allowed
         ) or "generate_payment_offer" not in registry.enabled_names():
             return None
+        if limit_reply:
+            return {
+                "jump_to": "end",
+                "messages": [
+                    AIMessage(
+                        content=limit_reply,
+                        additional_kwargs={
+                            "deterministic_reply": True,
+                            "payment_quote_refused": True,
+                            "installment_limit": metadata["installment_limit"],
+                        },
+                    )
+                ],
+            }
         if stop or acknowledge:
             return {
                 "jump_to": "end",
@@ -456,6 +486,8 @@ class DirectReplyMiddleware(AgentMiddleware):
                 "offer_terms_missing",
             }:
                 quote_metadata["payment_quote_refused"] = True
+                if payload.get("installment_limit"):
+                    quote_metadata["installment_limit"] = payload["installment_limit"]
                 if declines:
                     quote_metadata["payment_negotiation_closed"] = True
         report = audit_response(reply, session)
@@ -905,6 +937,12 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 "registrou a preferência. Se quiser "
                 "parar, acolha e encerre. Se recusar uma opção mas pedir outra, atenda ao novo pedido."
             )
+            if context_scope and context_scope[0] == 5:
+                quote_rule += (
+                    " Ao explicar o limite de parcelamento da política, conte a entrada como "
+                    "o primeiro pagamento do total. Aguarde a ferramenta antes de anunciar "
+                    "uma condição específica. Ao citar a política, diga 'política da carteira'."
+                )
             content = (
                 content + quote_rule
                 if isinstance(content, str)

@@ -4,6 +4,7 @@ import json
 import re
 
 import pytest
+import yaml
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -17,8 +18,13 @@ from simple_agent.tool_middleware import (
 )
 from simple_agent.tools.payment_tools import generate_payment_offer
 from tests.unit_tests.test_direct_replies import CountingModel
+from tests.unit_tests.test_modality_policy_contract import prepare
 from tests.unit_tests.test_offer_scenarios import prepared
-from tests.unit_tests.test_pilot_journeys import PATH
+from tests.unit_tests.test_pilot_journeys import (
+    PATH,
+    read_policy,
+    assert_no_financial_action,
+)
 from .test_mixed_portfolio_graph_journeys import ScriptedModel, say
 
 
@@ -55,6 +61,69 @@ def conversation(rt, *responses):
         ]
 
     return model, turn
+
+
+@pytest.mark.parametrize("days,limit", [(120, 2), (121, 4)])
+def test_fastcollect_explains_active_installment_limit_and_only_quotes_valid_terms(
+    isolated, days, limit
+):
+    rt, _ = prepare(isolated, "fastcollect-limit", amount="1200.00", days=days)
+    active_policy = isolated.bundle_root(isolated.active_bundle_id()) / PATH
+    _, header, body = active_policy.read_text().split("---", 2)
+    metadata = yaml.safe_load(header)
+    metadata["negotiation"].update(
+        down_payment={"allowed": True, "min_amount": "50.00"},
+        installment_tiers=[
+            {"min_days_overdue": 1, "max_days_overdue": 120, "max_installments": 2},
+            {"min_days_overdue": 121, "max_days_overdue": None, "max_installments": 4},
+        ],
+    )
+    active_policy.write_text("---\n" + yaml.safe_dump(metadata) + "---" + body)
+    read_policy(rt)
+    with SessionStore().transaction("fastcollect-limit") as state:
+        state["portfolio_scope_id"] = 5
+
+    terms = {
+        "payment_type": "installment",
+        "method": "boleto",
+        "down_payment_amount": "50.00",
+    }
+    model, turn = conversation(
+        rt,
+        quote_request("over-limit", installments=limit + 1, **terms),
+        quote_request("valid-limit", installments=limit, **terms),
+    )
+    refused = turn("Quero parcelar com R$ 50,00 de entrada.")
+    payload = json.loads(refused[-2].content)
+    assert payload == {
+        "created": False,
+        "reason": "policy_terms_exceeded",
+        "installment_limit": {"max_payments": limit, "entry_required": True},
+    }
+    assert f"{limit} pagamentos no total" in refused[-1].content
+    assert "A entrada é o primeiro pagamento" in refused[-1].content
+    assert_no_financial_action("fastcollect-limit")
+
+    explanation = turn("E qual seria o limite?")[-1]
+    assert model.calls == 1
+    assert f"{limit} pagamentos no total" in explanation.content
+    assert explanation.additional_kwargs["deterministic_reply"] is True
+
+    quoted = turn(f"Quero {limit} pagamentos com entrada de R$ 50,00.")
+    result = json.loads(quoted[-2].content)
+    assert result["simulated"] is True and result["created"] is False
+    assert result["offer"]["installments"] == limit
+    assert result["offer"]["installment_schedule"][0] == "50.00"
+    confirmation = (
+        "Simulação. Para fechar nestas condições, responda “Confirmo o acordo”."
+    )
+    assert quoted[-1].content.count("Resumo da sua negociação") == 1
+    assert quoted[-1].content.endswith(confirmation)
+    assert_no_financial_action("fastcollect-limit")
+
+    accepted = turn("Confirmo o acordo.")
+    assert json.loads(accepted[-2].content)["created"] is True
+    assert model.calls == 2
 
 
 @pytest.mark.parametrize("next_topic", ["different_payment", "faq"])
