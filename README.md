@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.5)
+# Agent Runtime — OKF simulator (0.22.6)
+
+## 0.22.6 — limite de parcelamento no FastCollect
+
+Quando uma solicitação ultrapassa o limite, o Runtime informa o total de
+pagamentos da faixa de atraso da política OKF da sessão. A entrada conta
+no total. A proposta simulada só vira acordo após confirmação explícita.
 
 ## 0.22.5 — saudação no chat do FastCollect
 
