@@ -102,6 +102,28 @@ def test_simulation_with_complete_terms_and_retries_only_issues_after_consent(is
 
 
 @pytest.mark.parametrize(
+    "scope,source,created", [(5, "form", True), (5, "chat", False), (2, "form", False)]
+)
+def test_natural_acceptance_of_preexisting_quote_is_scoped(
+    isolated, scope, source, created
+):
+    rt = prepared(isolated)
+    with SessionStore().transaction("matrix") as state:
+        state.update(
+            portfolio_scope_id=scope, name_context={"provided": True, "source": source}
+        )
+    quote = call(generate_payment_offer, rt, **CASH)
+    # A conversation may still have the legacy quote text pinned in history.
+    reply_to_quote(rt, quote, "Sim")
+    result = call(generate_payment_offer, rt, **CASH)
+    assert result["created"] is created
+    if created:
+        assert result["offer"]["offer_id"] == quote["offer"]["offer_id"]
+    else:
+        assert_no_financial_action("matrix")
+
+
+@pytest.mark.parametrize(
     "reply",
     [
         "Simule, por favor.",

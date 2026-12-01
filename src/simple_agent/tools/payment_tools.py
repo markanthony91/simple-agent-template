@@ -263,7 +263,10 @@ def generate_payment_offer(
                     )
                 )
             accepted = matches and confirmed_quote(
-                runtime.state.get("messages", []), message_id, pending
+                runtime.state.get("messages", []),
+                message_id,
+                pending,
+                natural=fastcollect_demo,
             )
             direct = (
                 fastcollect_demo

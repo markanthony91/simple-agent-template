@@ -66,7 +66,23 @@ def summary(offer: dict, method: str) -> str:
     return "\n".join(lines)
 
 
-def preview(offer: dict, method: str) -> str:
+def preview(
+    offer: dict, method: str, *, natural: bool = False, invite: bool = True
+) -> str:
+    if natural:
+        if offer["payment_type"] == "cash":
+            label = "Pix" if method == "pix" else "boleto"
+            total = brl(offer["negotiated_amount"])
+            discount = Decimal(offer["discount_amount"])
+            condition = (
+                f"com {brl(discount)} de desconto" if discount else "sem desconto"
+            )
+            reply = f"Nesta simulação, o valor à vista via {label} fica em **{total}**, {condition}."
+            return reply + (" Quer seguir com esse valor?" if invite else "")
+        reply = summary(offer, method).replace(
+            "Resumo da sua negociação", "Simulação do parcelamento", 1
+        )
+        return reply + ("\n\nQuer seguir nessas condições?" if invite else "")
     return summary(offer, method) + (
         "\n\nSimulação. Para fechar nestas condições, responda “Confirmo o acordo”."
     )
@@ -131,12 +147,10 @@ def direct_demo_consent(messages, offer: dict, method: str, discount) -> bool:
                 rf"(?:(?:prefiro|quero|pode ser) (?:no |via )?)?{method}(?:,? por favor)?",
                 latest,
             )
-            and any(
-                re.fullmatch(
-                    r"(?:(?:quero pagar|vou pagar|prefiro|pagar|pagamento) )?[àa] vista",
-                    choice,
-                )
-                for choice in choices[1:]
+            and len(choices) > 1
+            and re.fullmatch(
+                r"(?:(?:quero pagar|vou pagar|prefiro|pagar|pagamento) )?[àa] vista",
+                choices[1],
             )
             or re.fullmatch(
                 rf"(?:quero|vou) pagar [àa] vista (?:no |via |com |por )?{method}",
@@ -200,6 +214,16 @@ def acceptance(text):
     )
 
 
+def natural_quote_acceptance(text: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"(?:sim(?:,? (?:quero(?: seguir)?|pode (?:seguir|prosseguir)))?"
+            r"|pode (?:seguir|prosseguir)|quero seguir|vamos seguir)(?:,? por favor)?[.!]?",
+            text,
+        )
+    )
+
+
 # A new subject, payment method or number must return to the normal conversation.
 _CONTINUATION_WORDS = frozenset(
     """a agora ainda as assim com como da de desse dessa desses dessas do e ele ela
@@ -239,20 +263,17 @@ def installment_limit_reply(limit) -> str | None:
     return f"{text} Se houver entrada, ela conta como um dos pagamentos."
 
 
-def confirmed_quote(messages, message_id, pending) -> bool:
+def confirmed_quote(messages, message_id, pending, *, natural: bool = False) -> bool:
     """Only a standalone affirmative following the server-rendered terms can settle."""
     if not pending or not message_id:
         return False
     history = iter(reversed(messages))
     latest = next((m for m in history if m.type == "human"), None)
     shown = next(history, None)
-    if (
-        latest is None
-        or latest.id != message_id
-        or not acceptance(reply_text(latest.content))
-        or shown is None
-        or shown.type != "ai"
-    ):
+    if latest is None or latest.id != message_id or shown is None or shown.type != "ai":
+        return False
+    text = reply_text(latest.content)
+    if not (acceptance(text) or (natural and natural_quote_acceptance(text))):
         return False
     offer = pending["offer"]
     source_id = offer.get("source_message_id")
@@ -260,6 +281,12 @@ def confirmed_quote(messages, message_id, pending) -> bool:
         return False
     return (
         shown.additional_kwargs.get("payment_quote_id") == offer["offer_id"]
-        and shown.content == preview(offer, pending["method"])
+        and (
+            shown.content == preview(offer, pending["method"])
+            or (
+                natural
+                and shown.content == preview(offer, pending["method"], natural=True)
+            )
+        )
         and next((m.id for m in history if m.type == "human"), None) == source_id
     )

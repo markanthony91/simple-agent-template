@@ -1,4 +1,17 @@
-# Agent Runtime — OKF simulator (0.22.9)
+# Agent Runtime — OKF simulator (0.22.10)
+
+## 0.22.10 — escolha de pagamento no FastCollect
+
+Para escolhas diretas de modalidade, o Runtime consulta a política canônica
+da release vinculada à sessão do chat. Reaproveita essa referência quando o
+cliente escolhe o meio ou a quantidade de pagamentos e valida novamente as
+condições antes de formalizar a proposta.
+
+No chat de homologação iniciado pelo formulário do FastCollect, a simulação
+pergunta se o cliente quer seguir. Uma resposta natural, como “Pode seguir”,
+aceita somente a cotação exibida naquele turno. A escolha de Pix ou boleto
+após uma consulta de desconto continua em simulação até o cliente aceitar
+o valor calculado pela ferramenta.
 
 ## 0.22.9 — identificação e e-mail no FastCollect
 
