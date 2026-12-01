@@ -1,4 +1,9 @@
-# Agent Runtime — OKF simulator (0.22.7)
+# Agent Runtime — OKF simulator (0.22.8)
+
+## 0.22.8 — escolha à vista no FastCollect
+
+O chat de homologação reconhece também “pagamento a vista” e “pagamento à vista”
+como escolha da modalidade antes de o cliente selecionar Pix ou boleto.
 
 ## 0.22.7 — resumo único no FastCollect
 

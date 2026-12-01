@@ -16,22 +16,34 @@ from .test_pilot_journeys import PATH, assert_no_financial_action
 CASH = {"policy_path": PATH, "payment_type": "cash", "method": "pix"}
 
 
-@pytest.mark.parametrize("method_text", ["pix", "Pix", "PIX"])
-def test_fastcollect_cash_choice_closes_once_in_the_demo_chat(isolated, method_text):
+@pytest.mark.parametrize(
+    "cash_choice,method_text",
+    [
+        ("Quero pagar à vista", "pix"),
+        ("Quero pagar à vista", "Pix"),
+        ("Quero pagar à vista", "PIX"),
+        ("pagamento a vista", "boleto"),
+        ("pagamento à vista", "Boleto"),
+    ],
+)
+def test_fastcollect_cash_choice_closes_once_in_the_demo_chat(
+    isolated, cash_choice, method_text
+):
     rt = prepared(isolated)
     with SessionStore().transaction("matrix") as state:
         state.update(
             portfolio_scope_id=5, name_context={"provided": True, "source": "form"}
         )
     rt.state["messages"] = [
-        HumanMessage(content="Quero pagar à vista", id="cash-choice"),
+        HumanMessage(content=cash_choice, id="cash-choice"),
         AIMessage(content="Você prefere Pix ou boleto?"),
         HumanMessage(content=method_text, id="method-choice"),
     ]
-    result = call(generate_payment_offer, rt, **CASH)
-    assert result["created"] and result["payment"]["method"] == "pix"
+    terms = {**CASH, "method": method_text.casefold()}
+    result = call(generate_payment_offer, rt, **terms)
+    assert result["created"] and result["payment"]["method"] == method_text.casefold()
     assert result["payment"]["is_simulation"]
-    assert call(generate_payment_offer, rt, **CASH) == result
+    assert call(generate_payment_offer, rt, **terms) == result
     assert len(SessionStore().read("matrix")["agreements"]) == 1
 
 

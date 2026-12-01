@@ -133,7 +133,8 @@ def direct_demo_consent(messages, offer: dict, method: str, discount) -> bool:
             )
             and any(
                 re.fullmatch(
-                    r"(?:(?:quero pagar|vou pagar|prefiro|pagar) )?[àa] vista", choice
+                    r"(?:(?:quero pagar|vou pagar|prefiro|pagar|pagamento) )?[àa] vista",
+                    choice,
                 )
                 for choice in choices[1:]
             )
