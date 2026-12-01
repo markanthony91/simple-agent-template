@@ -15,9 +15,11 @@ from urllib.parse import urlparse
 
 import httpx
 import psycopg
+from uvicorn import Config
 
 from scripts.apply_postgres_migrations import main as migrate
 from scripts.benchmark_oss_capacity import Model, observe_claims, provision, stage
+from simple_agent.serve_oss import RuntimeServer, app
 from simple_agent.services.tool_registry import ToolRegistry
 
 LAB_PROJECT = "918b9c21-4d05-4b5f-8b3f-d9e959c2a7a3"
@@ -61,17 +63,11 @@ def serve(role, dsn):
     else:
         # The standard executor tag identifies a service. Use the hostname in the lab.
         os.environ["RAILWAY_SERVICE_ID"] = socket.gethostname()
-    os.execlp(
-        sys.executable,
-        sys.executable,
-        "-m",
-        "simple_agent.serve_oss",
-        "--host",
-        "::",
-        "--port",
-        "2024",
-        "--no-access-log",
-    )
+    # Uvicorn's IPv6 wildcard can leave the IPv4 deployment probe unreachable.
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as listener:
+        listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        listener.bind(("::", 2024))
+        RuntimeServer(Config(app, access_log=False)).run(sockets=[listener])
 
 
 class PrivateModelServer(ThreadingHTTPServer):
