@@ -115,6 +115,14 @@ CPF_FIRST3_REPLY = (
     "Para consultar seu contrato com segurança, informe apenas os "
     "3 primeiros dígitos do seu CPF."
 )
+DEMO_CPF_HINT = "(Use 123 para continuar)"
+CPF_FIRST3_REQUEST = re.compile(
+    r"\b(?:3|tres) primeiros (?:digitos|numeros)\b[^.!?]{0,35}\bcpf\b"
+)
+PAYMENT_EMAIL_REQUEST = re.compile(
+    r"\b(?:(?:informe|informar|confirme|confirmar|qual|digite|passe|passar|forneca|fornecer|indique|enviar|receber)"
+    r"\b[^.!?]{0,115}\be[- ]?mail\b|seu e[- ]?mail\s*,?\s*por favor)"
+)
 UNBOUND_IDENTITY_REPLY = (
     "Para consultar ou negociar uma dívida, é necessário iniciar pelo formulário "
     "da demonstração."
@@ -739,21 +747,73 @@ def _latest_human_text(request: ModelRequest) -> str:
     return ""
 
 
+def _with_demo_cpf_hint(text: str, session: dict) -> str:
+    if (
+        payment_quote.fastcollect_web_demo(session)
+        and not session.get("identity_verified")
+        and session.get("fixture", {}).get("cpf") == FASTCOLLECT_DEMO_CPF
+        and CPF_FIRST3_REQUEST.search(_normalize(text))
+        and _asks_for_identity(text)
+        and DEMO_CPF_HINT not in text
+    ):
+        return f"{text.rstrip()} {DEMO_CPF_HINT}"
+    return text
+
+
+def _awaiting_fastcollect_payment(session: dict) -> bool:
+    return payment_quote.fastcollect_web_demo(session) and not session.get("payments")
+
+
+def _retry_before_collecting_email(
+    request: ModelRequest, response: ModelResponse
+) -> ModelRequest | None:
+    if not any(
+        message.type == "ai"
+        and not message.tool_calls
+        and PAYMENT_EMAIL_REQUEST.search(_normalize(_plain_text(message.content)))
+        for message in response.result
+    ):
+        return None
+    key = get_config().get("configurable", {}).get("thread_id")
+    if not _awaiting_fastcollect_payment(SessionStore().read(key)):
+        return None
+    instruction = (
+        "\nA proposta ainda não foi registrada. Continue a etapa de pagamento. "
+        "Se a modalidade, a quantidade e o meio estão definidos, chame generate_payment_offer agora. "
+        "Se faltar algum termo, pergunte apenas pelo termo faltante. "
+        "O endereço e o canal de envio são tratados pelo Runtime após concluir a proposta."
+    )
+    message = request.system_message or SystemMessage(content="")
+    content = message.content
+    return request.override(
+        system_message=message.model_copy(
+            update={
+                "content": content + instruction
+                if isinstance(content, str)
+                else [*content, {"type": "text", "text": instruction}]
+            }
+        )
+    )
+
+
 def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelResponse:
     """Enforce the configured identity factors, then annotate the final response."""
     key = get_config().get("configurable", {}).get("thread_id")
     latest_human_text = _latest_human_text(request)
     session = SessionStore().read(key)
     for message in response.result:
-        if (
-            message.type != "ai"
-            or message.tool_calls
-            or not isinstance(message.content, str)
+        if message.type != "ai" or message.tool_calls:
+            continue
+        if _awaiting_fastcollect_payment(session) and PAYMENT_EMAIL_REQUEST.search(
+            _normalize(_plain_text(message.content))
         ):
+            message.content = "Ainda preciso confirmar as condições da proposta. Qual condição de pagamento você quer avaliar?"
+        if not isinstance(message.content, str):
             continue
         message.content = _sanitize_identity_request(
             message.content, session, latest_human_text
         )
+        message.content = _with_demo_cpf_hint(message.content, session)
         if "nostream" in (
             getattr(getattr(request, "model", None), "tags", None) or []
         ) and payment_quote.NO_MORE_OFFERS.search(_normalize(latest_human_text)):
@@ -833,9 +893,9 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             or session.get("identity_attempts", 0) >= policy.max_attempts
         ):
             return None
-        content = f"{greeting.capitalize()}! {CPF_FIRST3_REPLY}"
-        if session["fixture"].get("cpf") == FASTCOLLECT_DEMO_CPF:
-            content += " (Use 123 para continuar)"
+        content = _with_demo_cpf_hint(
+            f"{greeting.capitalize()}! {CPF_FIRST3_REPLY}", session
+        )
         return {
             "messages": [
                 AIMessage(content=content, response_metadata={"finish_reason": "stop"})
@@ -939,6 +999,8 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             else [*content, {"type": "text", "text": contract}]
         )
         enabled = registry.enabled_names()
+        if _awaiting_fastcollect_payment(session):
+            enabled = enabled - {"send_payment_instruction"}
         allowed = self._allowed_tools(request.runtime)
         if allowed is not None:
             enabled &= allowed
@@ -1022,6 +1084,8 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             phases["model_prepare"] = (perf_counter() - phase) * 1000
             phase = perf_counter()
             response = self._completed(handler(observed))
+            if retry := _retry_before_collecting_email(observed, response):
+                response = self._completed(handler(retry))
             phases["model_provider"] = (perf_counter() - phase) * 1000
             phase = perf_counter()
             response = _audit_final(observed, response)
@@ -1046,6 +1110,10 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             phases["model_prepare"] = (perf_counter() - phase) * 1000
             phase = perf_counter()
             response = self._completed(await handler(observed))
+            if retry := await asyncio.to_thread(
+                _retry_before_collecting_email, observed, response
+            ):
+                response = self._completed(await handler(retry))
             phases["model_provider"] = (perf_counter() - phase) * 1000
             phase = perf_counter()
             response = await asyncio.to_thread(_audit_final, observed, response)

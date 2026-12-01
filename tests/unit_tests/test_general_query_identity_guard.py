@@ -113,6 +113,39 @@ def test_fastcollect_greeting_remains_scoped_and_hint_depends_on_cpf(
     assert run(greeting, runtime) is None
 
 
+@pytest.mark.parametrize(
+    ("scope", "cpf", "hint"),
+    [
+        (5, "12345678901", True),
+        (5, "52998224725", False),
+        (2, "12345678901", False),
+    ],
+)
+def test_fastcollect_hint_on_model_cpf_request(opening_session, scope, cpf, hint):
+    opening_session["portfolio_scope_id"] = scope
+    opening_session["fixture"]["cpf"] = cpf
+    graph = create_agent(
+        model=FakeMessagesListChatModel(
+            responses=[
+                AIMessage(
+                    content=tool_middleware.CPF_FIRST3_REPLY,
+                    response_metadata={"finish_reason": "stop"},
+                )
+            ]
+        ),
+        middleware=[tool_middleware.filter_enabled_tools],
+    )
+    result = asyncio.run(
+        graph.ainvoke(
+            {"messages": [HumanMessage(content="Quero pagar a minha dívida")]},
+            {"configurable": {"thread_id": "fastcollect-cpf-request"}},
+        )
+    )
+    reply = result["messages"][-1].content
+    assert "3 primeiros dígitos do seu CPF" in reply
+    assert reply.count(tool_middleware.DEMO_CPF_HINT) == int(hint)
+
+
 def test_first3_only_identity_request_drops_other_factors() -> None:
     response = (
         "Para validar sua identidade, informe os 3 primeiros dígitos do CPF, "
