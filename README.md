@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.6)
+# Agent Runtime — OKF simulator (0.22.7)
+
+## 0.22.7 — resumo único no FastCollect
+
+No chat de homologação do FastCollect, escolher o meio para pagamento à vista
+ou aceitar a entrada apresentada pelo Runtime permite concluir nas condições
+validadas pelo OKF. O resumo final inclui o código simulado e solicita o e-mail.
+Um pedido de simulação continua exigindo aceite explícito da proposta exibida.
 
 ## 0.22.6 — limite de parcelamento no FastCollect
 

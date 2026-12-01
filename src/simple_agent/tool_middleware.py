@@ -195,6 +195,14 @@ def render_direct_reply(
         if payload.get("reason") == "down_payment_required" and payload.get(
             "minimum_down_payment_amount"
         ):
+            entry = payload.get("fastcollect_entry_terms")
+            if entry and invite:
+                method = "boleto" if entry["method"] == "boleto" else "PIX"
+                minimum = payment_quote.brl(payload["minimum_down_payment_amount"])
+                return (
+                    f"Em {entry['installments']} pagamentos via {method}, incluindo a entrada, "
+                    f"a entrada mínima é de {minimum}. Você quer seguir com esse valor de entrada?"
+                )
             return (
                 f"Para essa condição, a entrada mínima é de {payment_quote.brl(payload['minimum_down_payment_amount'])}."
                 + (" Você consegue pagar esse valor de entrada?" if invite else "")
@@ -285,6 +293,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
         refused = metadata.get("payment_quote_refused")
+        entry = (
+            metadata.get("fastcollect_entry_terms")
+            if payment_quote.entry_demo_acceptance(text)
+            else None
+        )
         normalized = _normalize(text).strip(" .!,")
         stop = payment_quote.NO_MORE_OFFERS.search(
             normalized
@@ -313,7 +326,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             limit_reply = payment_quote.installment_limit_reply(
                 metadata.get("installment_limit")
             )
-        if not (stop or acknowledge or retry or limit_reply) and not (
+        if not (stop or acknowledge or retry or limit_reply or entry) and not (
             acceptance
             and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
         ):
@@ -353,7 +366,21 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 ],
             }
         key = get_config()["configurable"]["thread_id"]
-        pending = SessionStore().read(key).get("pending_payment_quote")
+        session = SessionStore().read(key)
+        if entry:
+            if not payment_quote.fastcollect_web_demo(session):
+                return None
+            return self._call_payment(
+                {
+                    "payment_type": "installment",
+                    "method": entry["method"],
+                    "policy_path": entry["policy_path"],
+                    "installments": entry["installments"],
+                    "down_payment_amount": entry["minimum_down_payment_amount"],
+                    "discount_percentage": entry["requested_discount"],
+                }
+            )
+        pending = session.get("pending_payment_quote")
         if not payment_quote.confirmed_quote(messages, user.id, pending):
             if metadata.get("payment_agreement_created"):
                 text = "O acordo desta proposta já foi registrado."
@@ -380,6 +407,10 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             "down_payment_amount": offer.get("down_payment_amount", "0"),
             "discount_percentage": pending.get("requested_discount"),
         }
+        return self._call_payment(args)
+
+    @staticmethod
+    def _call_payment(args: dict) -> dict[str, Any]:
         return {
             "jump_to": "tools",
             "messages": [
@@ -481,6 +512,10 @@ class DirectReplyMiddleware(AgentMiddleware):
                 session = {**session, "offers": {offer["offer_id"]: offer}}
             elif payload.get("created"):
                 quote_metadata["payment_agreement_created"] = True
+            elif payload.get("fastcollect_entry_terms") and not declines:
+                quote_metadata["fastcollect_entry_terms"] = payload[
+                    "fastcollect_entry_terms"
+                ]
             elif payload.get("reason") not in {
                 "down_payment_required",
                 "offer_terms_missing",
@@ -942,6 +977,15 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     " Ao explicar o limite de parcelamento da política, conte a entrada como "
                     "o primeiro pagamento do total. Aguarde a ferramenta antes de anunciar "
                     "uma condição específica. Ao citar a política, diga 'política da carteira'."
+                )
+            if payment_quote.fastcollect_web_demo(session):
+                quote_rule += (
+                    " No chat FastCollect, depois de o cliente escolher a modalidade e o meio, "
+                    "chame generate_payment_offer antes de pedir o e-mail. Se a ferramenta pedir "
+                    "uma entrada e o cliente aceitar o valor, chame-a novamente com o mesmo "
+                    "prazo e meio e a entrada aceita. Quando created=true, o resumo final e o "
+                    "pedido de e-mail já são apresentados pelo Runtime. Se o cliente pediu "
+                    "só uma simulação, apresente a prévia e aguarde o aceite."
                 )
             content = (
                 content + quote_rule

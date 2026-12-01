@@ -86,6 +86,72 @@ def reply_text(content) -> str:
     return " ".join(content.casefold().split()) if isinstance(content, str) else ""
 
 
+def fastcollect_web_demo(session: dict) -> bool:
+    return session.get("portfolio_scope_id") == 5 and session.get("name_context") == {
+        "provided": True,
+        "source": "form",
+    }
+
+
+def entry_demo_acceptance(text: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"sim(?:,? (?:consigo|pode seguir|quero))?|pode seguir|aceito",
+            text.rstrip(".!"),
+        )
+    )
+
+
+def direct_demo_consent(messages, offer: dict, method: str, discount) -> bool:
+    choices = []
+    preceding = None
+    for message in reversed(messages):
+        if message.type == "ai" and not message.tool_calls:
+            meta = message.additional_kwargs
+            if meta.get("payment_quote_id") and len(choices) <= 1:
+                return False
+            if meta.get("payment_quote_id") or meta.get("payment_agreement_created"):
+                break
+            if preceding is None:
+                preceding = meta
+        if message.type == "human":
+            choices.append(reply_text(message.content).rstrip(".!"))
+    if not choices or any(
+        re.search(
+            r"\b(?:simul\w*|s[oó] (?:consultar|ver|comparar)|quanto (?:fica|ficaria))\b",
+            choice,
+        )
+        for choice in choices
+    ):
+        return False
+    latest = choices[0]
+    if offer["payment_type"] == "cash":
+        return bool(
+            re.fullmatch(
+                rf"(?:(?:prefiro|quero|pode ser) (?:no |via )?)?{method}(?:,? por favor)?",
+                latest,
+            )
+            and any(
+                re.fullmatch(
+                    r"(?:(?:quero pagar|vou pagar|prefiro|pagar) )?[àa] vista", choice
+                )
+                for choice in choices[1:]
+            )
+            or re.fullmatch(
+                rf"(?:quero|vou) pagar [àa] vista (?:no |via |com |por )?{method}",
+                latest,
+            )
+        )
+    entry_terms = (preceding or {}).get("fastcollect_entry_terms")
+    return entry_terms == {
+        "minimum_down_payment_amount": offer.get("down_payment_amount"),
+        "installments": offer["installments"],
+        "method": method,
+        "policy_path": offer["policy_source"]["path"],
+        "requested_discount": discount,
+    } and entry_demo_acceptance(latest)
+
+
 # Match a refusal of negotiation itself. Declining Pix or a specific offer
 # still leaves the customer's request for another option or information open.
 NO_MORE_OFFERS = re.compile(

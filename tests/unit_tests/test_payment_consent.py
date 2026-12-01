@@ -16,6 +16,53 @@ from .test_pilot_journeys import PATH, assert_no_financial_action
 CASH = {"policy_path": PATH, "payment_type": "cash", "method": "pix"}
 
 
+@pytest.mark.parametrize("method_text", ["pix", "Pix", "PIX"])
+def test_fastcollect_cash_choice_closes_once_in_the_demo_chat(isolated, method_text):
+    rt = prepared(isolated)
+    with SessionStore().transaction("matrix") as state:
+        state.update(
+            portfolio_scope_id=5, name_context={"provided": True, "source": "form"}
+        )
+    rt.state["messages"] = [
+        HumanMessage(content="Quero pagar à vista", id="cash-choice"),
+        AIMessage(content="Você prefere Pix ou boleto?"),
+        HumanMessage(content=method_text, id="method-choice"),
+    ]
+    result = call(generate_payment_offer, rt, **CASH)
+    assert result["created"] and result["payment"]["method"] == "pix"
+    assert result["payment"]["is_simulation"]
+    assert call(generate_payment_offer, rt, **CASH) == result
+    assert len(SessionStore().read("matrix")["agreements"]) == 1
+
+
+@pytest.mark.parametrize(
+    "scope,source,intent",
+    [
+        (2, "form", "À vista"),
+        (5, "chat", "À vista"),
+        (5, "form", "Só quero simular"),
+        (5, "form", "Só quero simular à vista"),
+    ],
+)
+def test_fastcollect_shortcut_cannot_confirm_a_simulation_or_another_channel(
+    isolated, scope, source, intent
+):
+    rt = prepared(isolated)
+    with SessionStore().transaction("matrix") as state:
+        state.update(
+            portfolio_scope_id=scope, name_context={"provided": True, "source": source}
+        )
+    rt.state["messages"] = [
+        HumanMessage(content=intent, id="intent"),
+        HumanMessage(content="À vista", id="cash-choice"),
+        AIMessage(content="Você prefere Pix ou boleto?"),
+        HumanMessage(content="Pix", id="method-choice"),
+    ]
+    result = call(generate_payment_offer, rt, **CASH)
+    assert result["simulated"] and not result["created"]
+    assert_no_financial_action("matrix")
+
+
 def test_simulation_with_complete_terms_and_retries_only_issues_after_consent(isolated):
     rt = prepared(isolated)
     rt.state["messages"] = [

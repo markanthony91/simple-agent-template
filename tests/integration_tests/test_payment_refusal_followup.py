@@ -63,6 +63,42 @@ def conversation(rt, *responses):
     return model, turn
 
 
+def test_fastcollect_entry_acceptance_produces_the_final_summary_once(isolated):
+    rt, _ = prepare(isolated, "fastcollect-entry", amount="1200.00", days=30)
+    active_policy = isolated.bundle_root(isolated.active_bundle_id()) / PATH
+    _, header, body = active_policy.read_text().split("---", 2)
+    metadata = yaml.safe_load(header)
+    metadata["negotiation"].update(
+        down_payment={"allowed": True, "min_amount": "50.00"},
+        installment_tiers=[
+            {"min_days_overdue": 1, "max_days_overdue": None, "max_installments": 2},
+        ],
+    )
+    active_policy.write_text("---\n" + yaml.safe_dump(metadata) + "---" + body)
+    read_policy(rt)
+    with SessionStore().transaction("fastcollect-entry") as state:
+        state.update(
+            portfolio_scope_id=5, name_context={"provided": True, "source": "form"}
+        )
+    terms = {"payment_type": "installment", "method": "boleto", "installments": 2}
+    model, turn = conversation(
+        rt,
+        quote_request("needs-entry", **terms),
+    )
+    entry = turn("Quero pagar parcelado no boleto.")[-1]
+    assert "Você quer seguir com esse valor de entrada?" in entry.content
+    assert "2 pagamentos via boleto" in entry.content
+    assert_no_financial_action("fastcollect-entry")
+
+    final = turn("Sim, consigo")
+    assert json.loads(final[-2].content)["created"] is True
+    assert final[-1].content.count("Resumo da sua negociação") == 1
+    assert "DUMMY-BOLETO-" in final[-1].content
+    assert "informe o e-mail" in final[-1].content
+    assert "Confirmo o acordo" not in final[-1].content
+    assert model.calls == 1
+
+
 @pytest.mark.parametrize("days,limit", [(120, 2), (121, 4)])
 def test_fastcollect_explains_active_installment_limit_and_only_quotes_valid_terms(
     isolated, days, limit

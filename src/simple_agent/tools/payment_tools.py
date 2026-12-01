@@ -24,7 +24,11 @@ from simple_agent.services.offer_policy import (
     InstallmentLimitExceeded,
     policy_document_scope,
 )
-from simple_agent.services.payment_quote import confirmed_quote
+from simple_agent.services.payment_quote import (
+    confirmed_quote,
+    direct_demo_consent,
+    fastcollect_web_demo,
+)
 from simple_agent.services.payment_policy import (
     validate_requested_payment_policy,
     validate_payment_policy,
@@ -154,6 +158,7 @@ def generate_payment_offer(
                 return _json(
                     {"created": False, "reason": "identity_verification_required"}
                 )
+            fastcollect_demo = fastcollect_web_demo(state)
             requested_discount = discount_percentage
             try:
                 policy_path, discount_percentage, _sole_method = (
@@ -168,13 +173,37 @@ def generate_payment_offer(
                     )
                 )
             except DownPaymentRequired as exc:
-                return _json(
-                    {
-                        "created": False,
-                        "reason": "down_payment_required",
+                result = {
+                    "created": False,
+                    "reason": "down_payment_required",
+                    "minimum_down_payment_amount": exc.minimum,
+                }
+                if fastcollect_demo:
+                    try:
+                        canonical, _, _ = validate_requested_payment_policy(
+                            state,
+                            policy_path,
+                            payment_type,
+                            installments,
+                            method,
+                            exc.minimum,
+                            requested_discount,
+                        )
+                    except (KeyError, ValueError, ArithmeticError) as invalid:
+                        reason = (
+                            "policy_terms_undefined"
+                            if isinstance(invalid, KeyError)
+                            else str(invalid)
+                        )
+                        return _json({"created": False, "reason": reason})
+                    result["fastcollect_entry_terms"] = {
                         "minimum_down_payment_amount": exc.minimum,
+                        "installments": installments,
+                        "method": method,
+                        "policy_path": canonical,
+                        "requested_discount": requested_discount,
                     }
-                )
+                return _json(result)
             except CanonicalPolicyRequired as exc:
                 return _json(
                     {
@@ -236,6 +265,26 @@ def generate_payment_offer(
             accepted = matches and confirmed_quote(
                 runtime.state.get("messages", []), message_id, pending
             )
+            direct = (
+                fastcollect_demo
+                and bool(message_id)
+                and direct_demo_consent(
+                    runtime.state.get("messages", []), offer, method, requested_discount
+                )
+            )
+            if fastcollect_demo and message_id:
+                completed = next(
+                    (
+                        agreement
+                        for agreement in state["agreements"].values()
+                        if agreement.get("authorization_message_id") == message_id
+                    ),
+                    None,
+                )
+                if completed and (
+                    not matches or previous["offer_id"] != completed["offer_id"]
+                ):
+                    raise _CompositeError("offer_terms_changed")
             if matches:
                 existing = state["agreements"].get(previous["offer_id"])
                 fresh = datetime.now(timezone.utc) < datetime.fromisoformat(
@@ -244,7 +293,7 @@ def generate_payment_offer(
                 if (
                     existing
                     and existing.get("authorization_message_id") == message_id
-                    and accepted
+                    and (accepted or direct)
                 ):
                     offer = previous
                 elif (
@@ -255,12 +304,13 @@ def generate_payment_offer(
                     offer = previous
                 else:
                     accepted = False
-            if not accepted:
+            if direct or not accepted:
                 state["pending_payment_quote"] = {
                     "method": method,
                     "offer": offer,
                     "requested_discount": requested_discount,
                 }
+            if not accepted and not direct:
                 return _json(
                     {
                         "created": False,
@@ -271,7 +321,10 @@ def generate_payment_offer(
                 )
             state["offers"][offer["offer_id"]] = offer
             agreement = _create_agreement(
-                state, offer["offer_id"], message_id, "explicit_confirmation"
+                state,
+                offer["offer_id"],
+                message_id,
+                "customer_requested_terms" if direct else "explicit_confirmation",
             )
             if not agreement.get("created"):
                 raise _CompositeError(agreement.get("reason"))
