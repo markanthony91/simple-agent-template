@@ -5,6 +5,8 @@ import unicodedata
 
 from simple_agent.services.simulator_schema import IdentityPolicy
 
+FASTCOLLECT_DEMO_CPF = "12345678901"
+
 
 def digits(value: str) -> str:
     return "".join(ch for ch in value if ch in "0123456789")

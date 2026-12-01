@@ -55,6 +55,7 @@ from simple_agent.raw_compiler_graph import graph as raw_graph
 from simple_agent.tools.payment_tools import send_voice_demo_email
 from simple_agent.services import replica_storage
 from simple_agent.services.channel_console import fastcollect_demo_chat_allowed
+from simple_agent.services.identity_policy import FASTCOLLECT_DEMO_CPF
 from simple_agent.services.postgres_session_store import PostgresSessionStore
 from simple_agent.services.schema_lock import acquire_bootstrap_lock
 from simple_agent.services.portfolio_okf import (
@@ -181,9 +182,6 @@ class PortfolioVoiceEmailRequest(BaseModel):
     valor_parcela: Decimal | None = Field(default=None, gt=0, le=1_000_000_000)
 
 
-_FASTCOLLECT_DEMO_CPF = "12345678901"
-
-
 class DemoProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -197,7 +195,7 @@ class DemoProfile(BaseModel):
     @classmethod
     def valid_cpf(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None or (
-            value == _FASTCOLLECT_DEMO_CPF
+            value == FASTCOLLECT_DEMO_CPF
             and (info.context or {}).get("fastcollect_demo_cpf") is True
         ):
             return value
@@ -738,7 +736,7 @@ async def thread_create(request):
         allow_fastcollect_cpf = (
             str(scope["scope_id"]) == "5"
             and isinstance(raw_profile, dict)
-            and raw_profile.get("cpf") == _FASTCOLLECT_DEMO_CPF
+            and raw_profile.get("cpf") == FASTCOLLECT_DEMO_CPF
             and await fastcollect_demo_chat_allowed(
                 request.headers.get("x-zerai-demo-chat-authorization", ""),
                 metadata["assistant_id"],

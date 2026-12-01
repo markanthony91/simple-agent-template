@@ -1,10 +1,116 @@
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from langchain.agents import create_agent
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage, HumanMessage
+
+from simple_agent import tool_middleware
 from simple_agent.tool_middleware import (
     ACTIVE_IDENTITY_REPLY,
     _chat_name_was_given,
     _sanitize_identity_request,
 )
-from langchain_core.messages import AIMessage, HumanMessage
-from types import SimpleNamespace
+
+
+@pytest.fixture
+def opening_session(monkeypatch):
+    session = {
+        "portfolio_scope_id": 5,
+        "portfolio_tenant_id": "fastcollect",
+        "name_context": {"provided": True, "source": "form"},
+        "fixture": {
+            "cpf": "12345678901",
+            "identity_policy": {"cpf_mode": "first3", "secondary": "none"},
+        },
+    }
+    monkeypatch.setattr(
+        tool_middleware,
+        "SessionStore",
+        lambda: SimpleNamespace(exists=lambda _: True, read=lambda _: session),
+    )
+    return session
+
+
+@pytest.mark.parametrize(
+    ("text", "greeting"),
+    [
+        ("BOM DIA!", "Bom dia!"),
+        ("Boa tarde", "Boa tarde!"),
+        ("boa noite.", "Boa noite!"),
+    ],
+)
+def test_fastcollect_first_greeting_streams_the_cpf_prompt(
+    opening_session, text, greeting
+):
+    graph = create_agent(
+        model=FakeMessagesListChatModel(responses=[]),
+        middleware=[tool_middleware.filter_enabled_tools],
+    )
+
+    async def run():
+        return [
+            value
+            async for value in graph.astream(
+                {"messages": [HumanMessage(content=text)]},
+                {"configurable": {"thread_id": "fastcollect-greeting"}},
+                context={
+                    "portfolio_context": {"scope_id": 5, "tenant_id": "fastcollect"}
+                },
+                stream_mode="values",
+            )
+        ]
+
+    events = asyncio.run(run())
+    assert len(events) >= 2
+    assert all(message.type == "human" for message in events[0]["messages"])
+    replies = [m.content for m in events[-1]["messages"] if m.type == "ai"]
+    assert replies == [
+        f"{greeting} Para consultar seu contrato com segurança, informe apenas os "
+        "3 primeiros dígitos do seu CPF. (Use 123 para continuar)"
+    ]
+    assert not opening_session.get("identity_verified")
+
+
+def test_fastcollect_greeting_remains_scoped_and_hint_depends_on_cpf(
+    opening_session, monkeypatch
+):
+    monkeypatch.setattr(
+        tool_middleware,
+        "get_config",
+        lambda: {"configurable": {"thread_id": "fastcollect-greeting"}},
+    )
+    run = tool_middleware.filter_enabled_tools.before_model
+    runtime = SimpleNamespace(
+        context={"portfolio_context": {"scope_id": 5, "tenant_id": "fastcollect"}}
+    )
+    greeting = {"messages": [HumanMessage(content="Boa tarde")]}
+    assert (
+        run(
+            {"messages": [HumanMessage(content="Boa tarde, qual é o horário?")]},
+            runtime,
+        )
+        is None
+    )
+    assert (
+        run({"messages": [AIMessage(content="Olá!"), *greeting["messages"]]}, runtime)
+        is None
+    )
+    runtime.context["portfolio_context"]["scope_id"] = 2
+    assert run(greeting, runtime) is None
+    runtime.context["portfolio_context"]["scope_id"] = 5
+    opening_session["identity_verified"] = True
+    assert run(greeting, runtime) is None
+    opening_session["identity_verified"] = False
+    opening_session["fixture"]["cpf"] = "52998224725"
+    assert run(greeting, runtime)["messages"][0].content.endswith("do seu CPF.")
+    opening_session["name_context"]["source"] = "chat"
+    assert run(greeting, runtime) is None
+    monkeypatch.setattr(
+        tool_middleware, "SessionStore", lambda: SimpleNamespace(exists=lambda _: False)
+    )
+    assert run(greeting, runtime) is None
 
 
 def test_first3_only_identity_request_drops_other_factors() -> None:
