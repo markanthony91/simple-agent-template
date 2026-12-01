@@ -14,6 +14,32 @@ O serviço Runtime com volume continua recebendo as chamadas do Playground e do 
 | `OSS_RUNTIME_PARALLEL_ASSISTANTS` | Restrição dos workers adicionais do piloto | Lista dos UUIDs autorizados para todos os workers desta réplica. Vazia permite todos os assistentes de conversa |
 | `OSS_RUNTIME_WORKERS` | Configuração atual | Executores por réplica dentro do orçamento do PostgreSQL |
 
+## API separada do chat no Runtime 0.23.0
+
+Para o piloto, definir `OSS_RUNTIME_SEPARATE_CHAT_WORKERS=true` na origem com
+Redis habilitado. A origem admite turnos e executa OKF administrativo/RAW.
+Serviços com `OSS_RUNTIME_WORKER_ONLY=true` executam os turnos de chat.
+Com a opção desligada, a origem mantém seu papel combinado.
+
+`POST /threads/{thread_id}/runs` devolve HTTP 202 e `Location: /runs/{run_id}`
+depois de gravar o turno no PostgreSQL. `Idempotency-Key`, quando usado, é um UUID
+com o mesmo contrato de `/runs/wait`. Os formatos de wait e SSE existentes
+continuam disponíveis.
+
+`/livez` verifica o processo. `/info` verifica a prontidão local e informa
+papel, execução de chat e vagas. A prontidão da origem indica capacidade de
+admissão. Conferir os workers individualmente para verificar execução.
+Definir o mesmo `OSS_RUNTIME_CHAT_SCOPE_CONCURRENCY` em todos os processos que
+executam chat. Zero deixa o limite desativado.
+
+Para um worker permanente, usar `python -m simple_agent.serve_oss`. Esse
+entrypoint interrompe claims no início do shutdown. O supervisor
+`simple_agent.burst_capacity:app` usa o mesmo entrypoint para o filho.
+O worker espera até `OSS_RUNTIME_WORKER_DRAIN_SECONDS` (210 s por padrão).
+Configure a janela do host acima desse valor. Jobs que excederem a janela
+seguem a recuperação de lease, que registra `worker_lost` e preserva a
+reconciliação de efeitos incertos. [Validação da Fase 05](scaling/fase-05.md)
+
 ## Ativação controlada
 
 1. Confirme as versões existentes no volume com `scripts/audit_replica_storage.py --postgres --scope 7`. A origem precisa conter todos os snapshots referenciados pela carteira que receberá tráfego.

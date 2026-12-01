@@ -234,7 +234,7 @@ def test_redis_worker_and_stream(monkeypatch, tmp_path):
     assert oss_runtime._expire_runs() == []
     with oss_runtime._db() as db:
         db.execute(
-            """UPDATE langgraph.oss_runs SET lease_expires_at=now() - interval '1 second'
+            """UPDATE langgraph.oss_runs SET lease_expires_at=now() - interval '1 minute'
                WHERE run_id=%s""",
             (orphan_id,),
         )

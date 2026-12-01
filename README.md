@@ -1,4 +1,4 @@
-# Agent Runtime — OKF simulator (0.22.3)
+# Agent Runtime — OKF simulator (0.23.0)
 
 ## 0.22.2 — encerramento a pedido do cliente
 
