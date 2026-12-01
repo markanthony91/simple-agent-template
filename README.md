@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.8)
+# Agent Runtime — OKF simulator (0.22.9)
+
+## 0.22.9 — identificação e e-mail no FastCollect
+
+O chat de homologação exibe a dica “Use 123 para continuar” quando solicita
+os três primeiros dígitos do CPF fixo da demonstração. A proposta pede o
+e-mail no resumo final, após o Runtime validar as condições.
 
 ## 0.22.8 — escolha à vista no FastCollect
 

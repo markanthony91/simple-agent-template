@@ -31,6 +31,7 @@ from .test_mixed_portfolio_graph_journeys import ScriptedModel, say
 def quote_request(ident, **terms):
     return AIMessage(
         content="",
+        response_metadata={"finish_reason": "tool_calls"},
         tool_calls=[
             {
                 "id": ident,
@@ -46,12 +47,16 @@ def quote_request(ident, **terms):
     )
 
 
-def conversation(rt, *responses):
+def conversation(rt, *responses, guard=False):
     model = CountingModel(responses=list(responses))
     graph = create_agent(
         model=model,
         tools=[generate_payment_offer],
-        middleware=[payment_confirmation, direct_reply],
+        middleware=[
+            *([filter_enabled_tools] if guard else []),
+            payment_confirmation,
+            direct_reply,
+        ],
         checkpointer=InMemorySaver(),
     )
 
@@ -63,7 +68,17 @@ def conversation(rt, *responses):
     return model, turn
 
 
-def test_fastcollect_entry_acceptance_produces_the_final_summary_once(isolated):
+@pytest.mark.parametrize(
+    "premature_email",
+    [
+        None,
+        "Você prefere receber a instrução de pagamento por e-mail?",
+        "Poderia confirmar seu e-mail, por favor?",
+    ],
+)
+def test_fastcollect_entry_acceptance_produces_the_final_summary_once(
+    isolated, premature_email
+):
     rt, _ = prepare(isolated, "fastcollect-entry", amount="1200.00", days=30)
     active_policy = isolated.bundle_root(isolated.active_bundle_id()) / PATH
     _, header, body = active_policy.read_text().split("---", 2)
@@ -83,20 +98,23 @@ def test_fastcollect_entry_acceptance_produces_the_final_summary_once(isolated):
     terms = {"payment_type": "installment", "method": "boleto", "installments": 2}
     model, turn = conversation(
         rt,
+        *([say(premature_email)] if premature_email else []),
         quote_request("needs-entry", **terms),
+        guard=True,
     )
     entry = turn("Quero pagar parcelado no boleto.")[-1]
     assert "Você quer seguir com esse valor de entrada?" in entry.content
     assert "2 pagamentos via boleto" in entry.content
+    assert "e-mail" not in entry.content
     assert_no_financial_action("fastcollect-entry")
 
     final = turn("Sim, consigo")
     assert json.loads(final[-2].content)["created"] is True
     assert final[-1].content.count("Resumo da sua negociação") == 1
     assert "DUMMY-BOLETO-" in final[-1].content
-    assert "informe o e-mail" in final[-1].content
+    assert final[-1].content.count("informe o e-mail") == 1
     assert "Confirmo o acordo" not in final[-1].content
-    assert model.calls == 1
+    assert model.calls == (2 if premature_email else 1)
 
 
 @pytest.mark.parametrize("days,limit", [(120, 2), (121, 4)])
