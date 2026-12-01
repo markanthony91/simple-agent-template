@@ -666,7 +666,7 @@ def main():
         help="enable fair Runtime admission across channels and portfolios",
     )
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--replicas", type=int, choices=range(1, 5), default=2)
+    parser.add_argument("--replicas", type=int, choices=range(1, 9), default=2)
     args = parser.parse_args()
     if (
         not all(1 <= n <= 1000 for n in args.users)
