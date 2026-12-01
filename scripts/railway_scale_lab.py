@@ -18,9 +18,10 @@ import psycopg
 
 from scripts.apply_postgres_migrations import main as migrate
 from scripts.benchmark_oss_capacity import Model, observe_claims, provision, stage
+from simple_agent.services.tool_registry import ToolRegistry
 
 LAB_PROJECT = "918b9c21-4d05-4b5f-8b3f-d9e959c2a7a3"
-API = "http://127.0.0.1:2024"
+API = "http://[::1]:2024"
 PRIVATE_API = "http://runtime-api.railway.internal:2024"
 
 
@@ -56,6 +57,7 @@ def serve(role, dsn):
         raise SystemExit("Dependência do laboratório indisponível.")
     if role == "api":
         migrate()
+        ToolRegistry()
     else:
         # The standard executor tag identifies a service. Use the hostname in the lab.
         os.environ["RAILWAY_SERVICE_ID"] = socket.gethostname()
