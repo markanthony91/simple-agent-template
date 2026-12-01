@@ -30,6 +30,7 @@ from pydantic import (
     Field,
     StrictInt,
     ValidationError,
+    ValidationInfo,
     field_validator,
 )
 from psycopg_pool import ConnectionPool
@@ -53,6 +54,7 @@ from simple_agent.llm_control_plane import resolve_routes
 from simple_agent.raw_compiler_graph import graph as raw_graph
 from simple_agent.tools.payment_tools import send_voice_demo_email
 from simple_agent.services import replica_storage
+from simple_agent.services.channel_console import fastcollect_demo_chat_allowed
 from simple_agent.services.postgres_session_store import PostgresSessionStore
 from simple_agent.services.schema_lock import acquire_bootstrap_lock
 from simple_agent.services.portfolio_okf import (
@@ -179,6 +181,9 @@ class PortfolioVoiceEmailRequest(BaseModel):
     valor_parcela: Decimal | None = Field(default=None, gt=0, le=1_000_000_000)
 
 
+_FASTCOLLECT_DEMO_CPF = "12345678901"
+
+
 class DemoProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -190,9 +195,12 @@ class DemoProfile(BaseModel):
 
     @field_validator("cpf")
     @classmethod
-    def valid_cpf(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
+    def valid_cpf(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None or (
+            value == _FASTCOLLECT_DEMO_CPF
+            and (info.context or {}).get("fastcollect_demo_cpf") is True
+        ):
+            return value
         if value == value[0] * 11:
             raise ValueError("invalid_cpf")
         for length in (9, 10):
@@ -704,10 +712,6 @@ async def thread_create(request):
     scope = None
     snapshot_id = ""
     if "demo_profile" in body:
-        try:
-            profile = DemoProfile.model_validate(body["demo_profile"])
-        except ValidationError:
-            return _response({"detail": "invalid_demo_profile"}, 400)
         if not re.fullmatch(
             r"[a-f0-9]{32}", str(metadata.get("demo_session_id", ""))
         ) or not isinstance(metadata.get("assistant_id"), str):
@@ -730,6 +734,22 @@ async def thread_create(request):
             or not scope["tenant_id"].strip()
         ):
             return _response({"detail": "invalid_demo_scope"}, 400)
+        raw_profile = body["demo_profile"]
+        allow_fastcollect_cpf = (
+            str(scope["scope_id"]) == "5"
+            and isinstance(raw_profile, dict)
+            and raw_profile.get("cpf") == _FASTCOLLECT_DEMO_CPF
+            and await fastcollect_demo_chat_allowed(
+                request.headers.get("x-zerai-demo-chat-authorization", ""),
+                metadata["assistant_id"],
+            )
+        )
+        try:
+            profile = DemoProfile.model_validate(
+                raw_profile, context={"fastcollect_demo_cpf": allow_fastcollect_cpf}
+            )
+        except ValidationError:
+            return _response({"detail": "invalid_demo_profile"}, 400)
         if portfolio_okf_configured():
             try:
                 snapshot_id = active_snapshot(
