@@ -4,12 +4,60 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 import threading
 import time
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 import redis
 from langchain_core.messages import AIMessageChunk
 from starlette.testclient import TestClient
+
+
+def test_postgres_queue_recovers_without_redis_notifications(monkeypatch):
+    database_url = os.getenv("OSS_REDIS_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("requires disposable PostgreSQL")
+    for key, value in {
+        "SESSION_BACKEND": "postgres",
+        "SESSION_DATABASE_URL": database_url,
+        "OSS_RUNTIME_API_TOKEN": uuid4().hex,
+        "LANGGRAPH_STRICT_MSGPACK": "true",
+    }.items():
+        monkeypatch.setenv(key, value)
+    from simple_agent import oss_runtime
+
+    oss_runtime._setup()
+    run_id, assistant = str(uuid4()), str(uuid4())
+    client = Mock()
+    for command in (client.lpush, client.brpop, client.publish):
+        command.side_effect = redis.ConnectionError("synthetic Redis outage")
+    result = {"messages": [{"type": "ai", "content": "durable run"}]}
+
+    def output(*_args, **_kwargs):
+        yield "values", result
+
+    execute = Mock(side_effect=output)
+    monkeypatch.setattr(oss_runtime, "_run", execute)
+    oss_runtime._enqueue_run(run_id, assistant, {}, None, client)
+    assert oss_runtime._run_row(run_id)["status"] == "queued"
+
+    stop = threading.Event()
+    worker = threading.Thread(
+        target=oss_runtime._worker_loop, args=(stop, client, [assistant]), daemon=True
+    )
+    worker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while oss_runtime._run_row(run_id)["status"] != "succeeded":
+            assert worker.is_alive() and time.monotonic() < deadline
+            time.sleep(0.05)
+        execute.assert_called_once()
+        assert oss_runtime._run_row(run_id)["result"] == result
+        assert client.brpop.called and client.publish.called
+    finally:
+        stop.set()
+        worker.join(timeout=10)
+        assert not worker.is_alive()
 
 
 def test_redis_worker_and_stream(monkeypatch, tmp_path):
