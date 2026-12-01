@@ -8,8 +8,8 @@ A meta é manter 1.000 conversas WhatsApp ativas por 30 minutos com uma mensagem
 | 01 · Desacoplar do legado | PASS em homologação local em 01/12/2026 | [Relatório da fase 01](fase-01.md). Chat do escopo 1 ativo. Backup atual e autorização são pré-requisitos para retirar o legado. |
 | 02 · Sessões e checkpoints | PASS em homologação local em 01/12/2026 | [Relatório da fase 02](fase-02.md). Continuidade entre workers, conflito de versão e restauração comprovados. |
 | 03 · Fila e recuperação | PASS em homologação local em 01/12/2026 | [Relatório da fase 03](fase-03.md). Queda de worker, retry e deduplicação validados. Gateway 0.9.1 em PR. |
-| 04 · Concorrência e efeitos | Aguardando autorização | Ordem por conversa, handoff e reconciliação de envio validados. |
-| 05 · API e pool de workers | Aguardando fase 04 | Separação de funções, orçamento de conexões, readiness e drain demonstrados. |
+| 04 · Concorrência e efeitos | PASS em homologação local em 01/12/2026 | [Relatório da fase 04](fase-04.md). Grupo de 10 mensagens, 100 conversas independentes e pausa por API validados. |
+| 05 · API e pool de workers | Aguardando autorização | Separação de funções, orçamento de conexões, readiness e drain demonstrados. |
 | 06 · Réplicas Railway | Aguardando fase 05 | Validar 1, 2, 4 e 8 em homologação com limites e custo aprovados. |
 | 07 · Observabilidade e quotas | Aguardando fase 06 | Correlação ponta a ponta, limites de fornecedores e recuperação de dependências. |
 | 08 · Carga e certificação | Aguardando fase 07 | Sustentar 33,33 msg/s por 30 minutos e reconciliar ingressos, respostas e efeitos. |
