@@ -84,8 +84,7 @@ async def _manage(app):
                     child = await asyncio.create_subprocess_exec(
                         sys.executable,
                         "-m",
-                        "uvicorn",
-                        "simple_agent.oss_runtime:app",
+                        "simple_agent.serve_oss",
                         "--host",
                         "127.0.0.1",
                         "--port",

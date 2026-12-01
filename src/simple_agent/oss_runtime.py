@@ -65,10 +65,20 @@ _RUN_KEY = "oss-runtime:v1"
 _RUN_LEASE_SECONDS = 30
 _run_workers: list[threading.Thread] = []
 _db_pool: ConnectionPool | None = None
+_CHAT_RUN = """(q.assistant_id='agent' OR EXISTS (
+  SELECT 1 FROM langgraph.legacy_assistants a
+  WHERE a.assistant_id::text=q.assistant_id AND a.graph_id='agent'))"""
 
 
 def _redis_enabled():
     return os.getenv("OSS_RUNTIME_REDIS_ENABLED") == "true"
+
+
+def _admin_only():
+    return (
+        os.getenv("OSS_RUNTIME_SEPARATE_CHAT_WORKERS") == "true"
+        and not replica_storage.worker_only()
+    )
 
 
 def _redis_url():
@@ -309,7 +319,9 @@ def _setup():
     if replica_storage.worker_only():
         # Only the volume owner migrates. Waking during a campaign must not take DDL locks.
         with _dedicated_db() as db:
-            db.execute("SELECT write_seq,legacy_order_id FROM langgraph.checkpoints LIMIT 0")
+            db.execute(
+                "SELECT write_seq,legacy_order_id FROM langgraph.checkpoints LIMIT 0"
+            )
             db.execute(
                 "SELECT admission_seq,queue_channel,executor_service FROM langgraph.oss_runs LIMIT 0"
             )
@@ -421,7 +433,9 @@ def _setup():
         OrderedPostgresSaver(db).setup()
 
 
-async def info(_request):
+async def info(request):
+    if (stop := getattr(request.app.state, "drain_event", None)) and stop.is_set():
+        return _response({"detail": "draining"}, 503)
     if _redis_enabled() and (
         not _run_workers or not all(w.is_alive() for w in _run_workers)
     ):
@@ -450,6 +464,11 @@ async def info(_request):
             "version": "oss-canary",
             "role": "worker" if worker else "api",
             "shared_storage": worker,
+            "chat_execution": not _admin_only(),
+            "local_execution_slots": len(_run_workers),
+            "chat_scope_concurrency": int(
+                os.getenv("OSS_RUNTIME_CHAT_SCOPE_CONCURRENCY", "0")
+            ),
             "idempotent_runs_wait": _redis_enabled() and not worker,
         }
     )
@@ -1087,10 +1106,23 @@ def _expire_runs():
 def _claim_run(db, assistant_ids=None):
     with db.transaction():
         fair = os.getenv("OSS_RUNTIME_FAIR_QUEUE_ENABLED") == "true"
+        scope_limit = (
+            0
+            if _admin_only()
+            else int(os.getenv("OSS_RUNTIME_CHAT_SCOPE_CONCURRENCY", "0"))
+        )
+        graph_filter = (
+            f"AND {_CHAT_RUN}"
+            if replica_storage.worker_only()
+            else f"AND NOT {_CHAT_RUN}"
+            if _admin_only()
+            else ""
+        )
         joins, priority = "", ""
-        if fair:
+        if fair or scope_limit:
             # Serialize the small scheduling decision across replicas, never the execution.
             db.execute("SELECT pg_advisory_xact_lock(710432, 1)")
+        if fair:
             joins = """
                 LEFT JOIN (SELECT queue_channel, count(*) n FROM langgraph.oss_runs
                            WHERE status='running' GROUP BY 1) c ON c.queue_channel=q.queue_channel
@@ -1102,14 +1134,21 @@ def _claim_run(db, assistant_ids=None):
                        AND pt.scope=coalesce(q.queue_scope,q.assistant_id)
             """
             priority = "coalesce(c.n,0),coalesce(ct.last_claim,0),coalesce(p.n,0),coalesce(pt.last_claim,0),"
+        scope_filter = ""
+        if scope_limit:
+            joins += """
+                LEFT JOIN (SELECT queue_scope,count(*) n FROM langgraph.oss_runs
+                           WHERE status='running' AND queue_scope IS NOT NULL
+                             AND queue_channel IN ('web','whatsapp') GROUP BY 1) scoped
+                       ON scoped.queue_scope=q.queue_scope
+            """
+            scope_filter = f"AND (NOT {_CHAT_RUN} OR coalesce(scoped.n,0)<%s)"
         row = db.execute(
             f"""SELECT q.run_id::text,q.thread_id::text,q.assistant_id,q.input,
                        q.queue_channel,coalesce(q.queue_scope,q.assistant_id) AS queue_scope
                FROM langgraph.oss_runs AS q {joins} WHERE q.status='queued'
                  AND (%s::text[] IS NULL OR q.assistant_id=ANY(%s::text[]))
-                 AND (NOT %s OR q.assistant_id='agent' OR EXISTS (
-                     SELECT 1 FROM langgraph.legacy_assistants a
-                     WHERE a.assistant_id::text=q.assistant_id AND a.graph_id='agent'))
+                 {graph_filter} {scope_filter}
                  AND NOT EXISTS (
                      SELECT 1 FROM langgraph.oss_runs AS earlier
                      WHERE earlier.thread_id=q.thread_id
@@ -1120,7 +1159,9 @@ def _claim_run(db, assistant_ids=None):
                  )
                ORDER BY {priority} COALESCE(q.admission_seq,0),q.created_at,q.run_id
                FOR UPDATE OF q SKIP LOCKED LIMIT 1""",
-            (assistant_ids, assistant_ids, replica_storage.worker_only()),
+            (assistant_ids, assistant_ids, scope_limit)
+            if scope_limit
+            else (assistant_ids, assistant_ids),
         ).fetchone()
         if row:
             if fair:
@@ -1283,6 +1324,16 @@ def _worker_loop(stop, client, assistant_ids=None):
                     sweep_at = time.monotonic() + 5
                     while not stop.is_set() and (row := _claim_run(db, assistant_ids)):
                         try:
+                            if stop.is_set():
+                                # This lease was acquired just as the worker began to drain.
+                                db.execute(
+                                    """UPDATE langgraph.oss_runs SET
+                                       status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'queued' END,
+                                       started_at=NULL,executor_service=NULL,lease_expires_at=NULL,
+                                       updated_at=now() WHERE run_id=%s AND status='running'""",
+                                    (row["run_id"],),
+                                )
+                                break
                             _execute_queued_run(row, client, db)
                         finally:
                             db.execute(
@@ -1312,6 +1363,72 @@ def _cancel_run(run_id, client):
     return row
 
 
+async def _submit_queued_run(body, thread_id, key):
+    # The asynchronous and wait endpoints share the same idempotency namespace.
+    run_id = str(
+        uuid5(NAMESPACE_URL, f"urn:zerai:thread-wait:{key}") if key else uuid4()
+    )
+    with _redis() as client:
+        return await run_in_threadpool(
+            _enqueue_run,
+            run_id,
+            body["assistant_id"],
+            body["input"],
+            thread_id,
+            client,
+            key is not None,
+        )
+
+
+async def run_create(request):
+    if not _redis_enabled():
+        return _response({"detail": "not_available"}, 404)
+    try:
+        body = await request.json()
+        thread_id = str(UUID(request.path_params["thread_id"]))
+        key = request.headers.get("idempotency-key")
+        if key is not None:
+            key = str(UUID(key))
+    except ValueError:
+        return _response({"detail": "invalid_request"}, 400)
+    if not (
+        isinstance(body, dict)
+        and isinstance(body.get("assistant_id"), str)
+        and body["assistant_id"]
+        and isinstance(body.get("input"), dict)
+    ):
+        return _response({"detail": "invalid_request"}, 400)
+
+    def allowed():
+        with _db() as db:
+            assistant = _assistant(db, body["assistant_id"])
+            thread = _thread(db, thread_id)
+        if not thread or not assistant or assistant["graph_id"] != "agent":
+            return "not_found"
+        metadata = thread["metadata"]
+        if (
+            thread["status"] == "error"
+            or metadata.get("assistant_id")
+            not in (
+                None,
+                assistant["assistant_id"],
+            )
+            or metadata.get("graph_id") not in (None, "agent")
+        ):
+            return "thread_conflict"
+        return None
+
+    if reason := await run_in_threadpool(allowed):
+        return _response({"detail": reason}, 404 if reason == "not_found" else 409)
+    try:
+        run_id = await _submit_queued_run(body, thread_id, key)
+    except IdempotencyConflict:
+        return _response({"detail": "idempotency_conflict"}, 409)
+    return JSONResponse(
+        {"run_id": run_id}, status_code=202, headers={"Location": f"/runs/{run_id}"}
+    )
+
+
 async def run_wait(request):
     body = await request.json()
     thread_id = request.path_params.get("thread_id")
@@ -1330,21 +1447,8 @@ async def run_wait(request):
         if not body.get("assistant_id") or not isinstance(body.get("input"), dict):
             return _response({"detail": "invalid_request"}, 400)
 
-        # Client keys live in a UUIDv5 namespace, separate from server-generated v4 runs.
-        run_id = str(
-            uuid5(NAMESPACE_URL, f"urn:zerai:thread-wait:{key}") if key else uuid4()
-        )
         try:
-            with _redis() as client:
-                await run_in_threadpool(
-                    _enqueue_run,
-                    run_id,
-                    body["assistant_id"],
-                    body["input"],
-                    thread_id,
-                    client,
-                    key is not None,
-                )
+            run_id = await _submit_queued_run(body, thread_id, key)
         except IdempotencyConflict:
             return _response({"detail": "idempotency_conflict"}, 409)
         deadline = time.monotonic() + 180
@@ -1593,7 +1697,7 @@ async def replica_resource(request):
 
 
 async def auth(request, call_next):
-    if request.url.path == "/info":
+    if request.url.path in {"/info", "/livez"}:
         return await call_next(request)
     if replica_storage.worker_only():
         return _response({"detail": "not_found"}, 404)
@@ -1606,14 +1710,24 @@ async def auth(request, call_next):
 
 
 @asynccontextmanager
-async def lifespan(_app):
+async def lifespan(app):
     global _db_pool
+    drain_seconds = 3
+    scope_limit = int(os.getenv("OSS_RUNTIME_CHAT_SCOPE_CONCURRENCY", "0"))
+    if scope_limit < 0:
+        raise ValueError("invalid_chat_scope_concurrency")
+    if _admin_only() and not _redis_enabled():
+        raise RuntimeError("separate_chat_workers_require_shared_queue")
     if replica_storage.worker_only():
         if not _redis_enabled():
             raise RuntimeError("worker_requires_shared_queue")
+        drain_seconds = int(os.getenv("OSS_RUNTIME_WORKER_DRAIN_SECONDS", "210"))
+        if not 1 <= drain_seconds <= 3600:
+            raise ValueError("invalid_worker_drain")
         await run_in_threadpool(replica_storage.read, "registry", "current")
     _setup()
     stop = threading.Event()
+    app.state.drain_event = stop
     capacity_monitor = None
     try:
         if _redis_enabled():
@@ -1647,7 +1761,9 @@ async def lifespan(_app):
                         stop,
                         _redis(),
                         assistant_ids
-                        if assistant_ids and (index or replica_storage.worker_only())
+                        if assistant_ids
+                        and not _admin_only()
+                        and (index or replica_storage.worker_only())
                         else None,
                     ),
                     daemon=True,
@@ -1670,16 +1786,18 @@ async def lifespan(_app):
         stop.set()
         if capacity_monitor:
             capacity_monitor.join(timeout=5)
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + drain_seconds
         for worker in _run_workers:
-            if os.getenv("OSS_RUNTIME_WORKER_ONLY") == "true":
-                worker.join()  # A retiring burst reader finishes its current turn before exiting.
-            else:
-                worker.join(timeout=max(0, deadline - time.monotonic()))
+            worker.join(timeout=max(0, deadline - time.monotonic()))
+        # If a worker overruns, process exit releases its locks for lease recovery.
         _run_workers.clear()
         if _db_pool is not None:
             _db_pool.close()
             _db_pool = None
+
+
+async def livez(_request):
+    return JSONResponse({"status": "ok"})
 
 
 app = Starlette(
@@ -1693,13 +1811,14 @@ app = Starlette(
                 if origin
             ],
             allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-            allow_headers=["X-Api-Key", "Content-Type"],
-            expose_headers=["X-Run-Id"],
+            allow_headers=["X-Api-Key", "Content-Type", "Idempotency-Key"],
+            expose_headers=["X-Run-Id", "Location"],
         ),
         Middleware(BaseHTTPMiddleware, dispatch=auth),
     ],
     routes=[
         Route("/info", info),
+        Route("/livez", livez),
         Route(
             replica_storage.PREFIX + "{kind}/{key}", replica_resource, methods=["GET"]
         ),
@@ -1722,6 +1841,7 @@ app = Starlette(
         Route("/threads/{thread_id}/state", thread_state),
         Route("/threads/{thread_id}/history", thread_history, methods=["POST"]),
         Route("/runs/wait", run_wait, methods=["POST"]),
+        Route("/threads/{thread_id}/runs", run_create, methods=["POST"]),
         Route("/threads/{thread_id}/runs/wait", run_wait, methods=["POST"]),
         Route("/threads/{thread_id}/runs/stream", run_stream, methods=["POST"]),
         Route("/runs/{run_id}", run_status),

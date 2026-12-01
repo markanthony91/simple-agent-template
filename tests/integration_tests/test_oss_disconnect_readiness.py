@@ -186,6 +186,7 @@ def test_disconnect_cancel_and_readiness(monkeypatch, tmp_path):
 
             monkeypatch.setattr(oss_runtime, "_db", unavailable_db)
             assert client.get("/info").status_code == 503
+            assert client.get("/livez").status_code == 200
             monkeypatch.setattr(oss_runtime, "_db", original_db)
             original_redis = oss_runtime._redis
 
@@ -194,6 +195,7 @@ def test_disconnect_cancel_and_readiness(monkeypatch, tmp_path):
 
             monkeypatch.setattr(oss_runtime, "_redis", unavailable_redis)
             assert client.get("/info").status_code == 503
+            assert client.get("/livez").status_code == 200
             monkeypatch.setattr(oss_runtime, "_redis", original_redis)
             assert client.get("/info").status_code == 200
     finally:
