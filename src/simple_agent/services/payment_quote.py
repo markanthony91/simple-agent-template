@@ -67,7 +67,12 @@ def summary(offer: dict, method: str) -> str:
 
 
 def preview(
-    offer: dict, method: str, *, natural: bool = False, invite: bool = True
+    offer: dict,
+    method: str,
+    *,
+    natural: bool = False,
+    invite: bool = True,
+    scope_id: int | None = None,
 ) -> str:
     if natural:
         if offer["payment_type"] == "cash":
@@ -83,6 +88,11 @@ def preview(
             "Resumo da sua negociação", "Simulação do parcelamento", 1
         )
         return reply + ("\n\nQuer seguir nessas condições?" if invite else "")
+    if scope_id == 2:
+        return (
+            summary(offer, method)
+            + "\n\nSimulação. Se quiser seguir, confirme esta proposta."
+        )
     return summary(offer, method) + (
         "\n\nSimulação. Para fechar nestas condições, responda “Confirmo o acordo”."
     )
@@ -263,7 +273,9 @@ def installment_limit_reply(limit) -> str | None:
     return f"{text} Se houver entrada, ela conta como um dos pagamentos."
 
 
-def confirmed_quote(messages, message_id, pending, *, natural: bool = False) -> bool:
+def confirmed_quote(
+    messages, message_id, pending, *, natural: bool = False, scope_id: int | None = None
+) -> bool:
     """Only a standalone affirmative following the server-rendered terms can settle."""
     if not pending or not message_id:
         return False
@@ -284,8 +296,9 @@ def confirmed_quote(messages, message_id, pending, *, natural: bool = False) -> 
         and (
             shown.content == preview(offer, pending["method"])
             or (
-                natural
-                and shown.content == preview(offer, pending["method"], natural=True)
+                (natural or scope_id == 2)
+                and shown.content
+                == preview(offer, pending["method"], natural=natural, scope_id=scope_id)
             )
         )
         and next((m.id for m in history if m.type == "human"), None) == source_id

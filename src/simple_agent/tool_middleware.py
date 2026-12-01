@@ -171,7 +171,12 @@ def _direct_failure(reason: str, invite: bool) -> str:
 
 
 def render_direct_reply(
-    tool_name: str, content: Any, *, invite: bool = True, natural: bool = False
+    tool_name: str,
+    content: Any,
+    *,
+    invite: bool = True,
+    natural: bool = False,
+    scope_id: int | None = None,
 ) -> str | None:
     """Render backend-authorized results without another model call."""
     try:
@@ -220,7 +225,7 @@ def render_direct_reply(
     offer = payload["offer"]
     if payload.get("simulated"):
         return payment_quote.preview(
-            offer, payload["method"], natural=natural, invite=invite
+            offer, payload["method"], natural=natural, invite=invite, scope_id=scope_id
         )
     payment = payload["payment"]
     return payment_quote.summary(offer, payment["method"]) + (
@@ -422,6 +427,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             user.id,
             pending,
             natural=payment_quote.fastcollect_web_demo(session),
+            scope_id=session.get("portfolio_scope_id"),
         ):
             if metadata.get("payment_agreement_created"):
                 text = "O acordo desta proposta já foi registrado."
@@ -639,6 +645,7 @@ class DirectReplyMiddleware(AgentMiddleware):
             tool_message.content,
             invite=not declines,
             natural=payment_quote.fastcollect_web_demo(session),
+            scope_id=session.get("portfolio_scope_id"),
         )
         if not reply:
             return None

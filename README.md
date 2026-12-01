@@ -1,4 +1,9 @@
-# Agent Runtime — OKF simulator (0.22.10)
+# Agent Runtime — OKF simulator (0.22.11)
+
+## 0.22.11 — texto de confirmação da UseDigi
+
+A simulação no escopo 2 convida a confirmar a proposta sem prescrever uma
+frase. O aceite continua vinculado à cotação apresentada.
 
 ## 0.22.10 — escolha de pagamento no FastCollect
 
