@@ -10,7 +10,7 @@ A meta é manter 1.000 conversas WhatsApp ativas por 30 minutos com uma mensagem
 | 03 · Fila e recuperação | PASS em homologação local em 01/12/2026 | [Relatório da fase 03](fase-03.md). Queda de worker, retry e deduplicação validados. Gateway 0.9.1 em PR. |
 | 04 · Concorrência e efeitos | PASS em homologação local em 01/12/2026 | [Relatório da fase 04](fase-04.md). Grupo de 10 mensagens, 100 conversas independentes e pausa por API validados. |
 | 05 · API e pool de workers | PASS em homologação local em 01/12/2026 | [Relatório da fase 05](fase-05.md). Admissão HTTP 202, limite por carteira, dois workers, restart e drain validados. |
-| 06 · Réplicas Railway | Aguardando autorização | Validar 1, 2, 4 e 8 em homologação com limites e custo aprovados. |
+| 06 · Réplicas Railway | PASS no Runtime sintético em 01/12/2026. Verificação parcial nos dispatchers | Duas réplicas hospedadas aumentaram throughput em 1,94×. A redução em curso preservou 36/36 turnos. Quatro e oito avaliadas localmente. Claim do endpoint remoto do Dispatch Worker ainda pendente. [Relatório da fase 06](fase-06.md) |
 | 07 · Observabilidade e quotas | Aguardando fase 06 | Correlação ponta a ponta, limites de fornecedores e recuperação de dependências. |
 | 08 · Carga e certificação | Aguardando fase 07 | Sustentar 33,33 msg/s por 30 minutos e reconciliar ingressos, respostas e efeitos. |
 | 09 · Migração progressiva | Aguardando fase 08 | Backup restaurável, rollout com rollback testado e autorização específica. |
