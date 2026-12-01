@@ -33,7 +33,11 @@ from simple_agent.services.portfolio_okf import (
     active_snapshot,
     configured as portfolio_okf_configured,
 )
-from simple_agent.services.identity_policy import instructions, policy_for
+from simple_agent.services.identity_policy import (
+    FASTCOLLECT_DEMO_CPF,
+    instructions,
+    policy_for,
+)
 from simple_agent.services.public_faq import FAQ_INSTRUCTION, public_faq_reads
 from simple_agent.services.response_audit import audit_response
 from langgraph.config import get_config
@@ -106,6 +110,10 @@ NAME_INTRODUCTION = re.compile(
 ACTIVE_IDENTITY_REPLY = (
     "Para que possamos conversar com segurança e eu possa confirmar sua identidade, "
     "você poderia me informar os 3 primeiros dígitos do seu CPF, por favor?"
+)
+CPF_FIRST3_REPLY = (
+    "Para consultar seu contrato com segurança, informe apenas os "
+    "3 primeiros dígitos do seu CPF."
 )
 UNBOUND_IDENTITY_REPLY = (
     "Para consultar ou negociar uma dívida, é necessário iniciar pelo formulário "
@@ -647,10 +655,7 @@ def _sanitize_identity_request(
     if session.get("name_context", {}).get("provided") is True and NAME_REQUEST.search(
         _normalize(text)
     ):
-        return (
-            "Para consultar seu contrato com segurança, informe apenas os "
-            "3 primeiros dígitos do seu CPF."
-        )
+        return CPF_FIRST3_REPLY
     if not _asks_for_identity(text):
         return text
     return (
@@ -727,6 +732,52 @@ def _tool_error_message(request: ToolCallRequest, error: Exception) -> ToolMessa
 
 class FilterEnabledToolsMiddleware(AgentMiddleware):
     """Filter runtime tools, observe calls, and recover from expected failures."""
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime) -> dict[str, Any] | None:
+        messages = state.get("messages", [])
+        if len(messages) != 1 or messages[0].type != "human":
+            return None
+        greeting = _normalize(_plain_text(messages[0].content)).strip(" .,!?:;")
+        if greeting not in {"bom dia", "boa tarde", "boa noite"}:
+            return None
+        scope = portfolio_context(runtime)
+        if not scope or scope[0] != 5:
+            return None
+        key = get_config().get("configurable", {}).get("thread_id")
+        if not key:
+            return None
+        sessions = SessionStore()
+        if not sessions.exists(key):
+            return None
+        session = sessions.read(key)
+        if (
+            (session.get("portfolio_scope_id"), session.get("portfolio_tenant_id"))
+            != scope
+            or session.get("name_context") != {"provided": True, "source": "form"}
+            or session.get("unbound_session") is True
+            or session.get("identity_verified")
+        ):
+            return None
+        policy = policy_for(session)
+        if (
+            policy.cpf_mode != "first3"
+            or policy.secondary != "none"
+            or session.get("identity_attempts", 0) >= policy.max_attempts
+        ):
+            return None
+        content = f"{greeting.capitalize()}! {CPF_FIRST3_REPLY}"
+        if session["fixture"].get("cpf") == FASTCOLLECT_DEMO_CPF:
+            content += " (Use 123 para continuar)"
+        return {
+            "messages": [
+                AIMessage(content=content, response_metadata={"finish_reason": "stop"})
+            ],
+            "jump_to": "end",
+        }
+
+    async def abefore_model(self, state, runtime) -> dict[str, Any] | None:
+        return await asyncio.to_thread(self.before_model, state, runtime)
 
     @staticmethod
     def _allowed_tools(runtime) -> set[str] | None:

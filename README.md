@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.22.3)
+# Agent Runtime — OKF simulator (0.22.5)
+
+## 0.22.5 — saudação no chat do FastCollect
+
+No chat de homologação do FastCollect (escopo 5), depois do formulário,
+uma primeira mensagem que seja apenas “bom dia”, “boa tarde” ou “boa noite”
+recebe o cumprimento e o pedido dos três primeiros dígitos do CPF em uma
+resposta. A dica “Use 123 para continuar” é reservada ao CPF sintético da
+homologação.
 
 ## 0.22.2 — encerramento a pedido do cliente
 
