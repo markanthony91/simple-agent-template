@@ -68,6 +68,36 @@ def conversation(rt, *responses, guard=False):
     return model, turn
 
 
+def test_usedigi_quote_requests_confirmation_without_a_prescribed_phrase(isolated):
+    key = "usedigi-quote-copy"
+    rt = prepared(isolated, key)
+    with SessionStore().transaction(key) as state:
+        state["portfolio_scope_id"] = 2
+    model, turn = conversation(
+        rt,
+        quote_request(
+            "usedigi-preview",
+            payment_type="installment",
+            method="boleto",
+            installments=3,
+        ),
+    )
+    shown = turn("Quero parcelar em três vezes no boleto.")
+    quote = json.loads(shown[-2].content)
+    assert quote["simulated"] and not quote["created"]
+    assert "confirme esta proposta" in shown[-1].content
+    assert "Confirmo o acordo" not in shown[-1].content
+    assert_no_financial_action(key)
+
+    accepted = turn("Aceito")
+    result = json.loads(accepted[-2].content)
+    assert (
+        result["created"] and result["offer"]["offer_id"] == quote["offer"]["offer_id"]
+    )
+    assert result["payment"]["is_simulation"]
+    assert model.calls == 1
+
+
 @pytest.mark.parametrize(
     "method,acceptance", [("pix", "Pode seguir"), ("boleto", "Sim")]
 )
