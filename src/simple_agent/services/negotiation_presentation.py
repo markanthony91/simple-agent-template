@@ -201,7 +201,19 @@ def compose_discount(runtime, session, body, method, *, refused=False):
                                 and {"autorizada", "disponível"} & words
                             )
                         )
-                        and {"outra", "nova", "alternativa", "opção"} & words
+                        and {
+                            "outra",
+                            "outras",
+                            "nova",
+                            "novas",
+                            "alternativa",
+                            "alternativas",
+                            "opção",
+                            "opções",
+                            "diferente",
+                            "diferentes",
+                        }
+                        & words
                     )
                 )
             ):

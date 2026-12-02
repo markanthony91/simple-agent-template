@@ -353,7 +353,11 @@ def test_fastcollect_resume_discount_after_ack(
         policy = PRINCIPAL_DEMO_POLICY
     label = "Pix" if method == "pix" else method
     refusal = "41% ultrapassa o teto de 40%."
-    resume = "dá para rever outra condição dentro do limite."
+    resume = (
+        "dá para rever outra condição dentro do limite."
+        if single_method
+        else "podemos avaliar uma condição diferente respeitando o limite."
+    )
     stages = []
 
     def generate(context, instruction, data, *, max_tokens, timeout=2):
