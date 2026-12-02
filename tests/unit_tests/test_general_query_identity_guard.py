@@ -28,7 +28,11 @@ def opening_session(monkeypatch):
     monkeypatch.setattr(
         tool_middleware,
         "SessionStore",
-        lambda: SimpleNamespace(exists=lambda _: True, read=lambda _: session),
+        lambda: SimpleNamespace(
+            exists=lambda _: True,
+            read=lambda _: session,
+            ensure_portfolio=lambda *_: None,
+        ),
     )
     return session
 
@@ -111,6 +115,43 @@ def test_fastcollect_greeting_remains_scoped_and_hint_depends_on_cpf(
         tool_middleware, "SessionStore", lambda: SimpleNamespace(exists=lambda _: False)
     )
     assert run(greeting, runtime) is None
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    "first_reply",
+    [
+        "Boa noite! Poderia informar seu nome?",
+        "Boa noite! Pode me passar o seu CPF?",
+    ],
+)
+def test_usedigi_form_greeting_is_generated_without_requesting_identity(
+    opening_session, monkeypatch, asynchronous, first_reply
+):
+    opening_session.update(portfolio_scope_id=2, portfolio_tenant_id="usedigi")
+    natural_reply = "Boa noite! Como posso te ajudar hoje?"
+    graph = create_agent(
+        model=FakeMessagesListChatModel(
+            responses=[
+                AIMessage(content=text, response_metadata={"finish_reason": "stop"})
+                for text in (first_reply, natural_reply)
+            ],
+        ),
+        middleware=[tool_middleware.filter_enabled_tools],
+    )
+    monkeypatch.setattr(tool_middleware, "portfolio_okf_configured", lambda: False)
+    args = (
+        {"messages": [HumanMessage(content="boa noite")]},
+        {"configurable": {"thread_id": "usedigi-greeting"}},
+    )
+    kwargs = {"context": {"portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"}}}
+    result = (
+        asyncio.run(graph.ainvoke(*args, **kwargs))
+        if asynchronous
+        else graph.invoke(*args, **kwargs)
+    )
+    assert [m.content for m in result["messages"] if m.type == "ai"] == [natural_reply]
+    assert not opening_session.get("identity_verified")
 
 
 @pytest.mark.parametrize(

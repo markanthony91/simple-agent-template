@@ -115,6 +115,11 @@ NAME_REQUEST = re.compile(
     r"(?:qual (?:e|seria) (?:o )?seu nome|como (?:voce|se) chama|"
     r"(?:informar|dizer|confirmar|passar).{0,100}(?:seu nome|nome completo))"
 )
+USEDIGI_FORM_GREETING = "usedigi_form_greeting"
+GREETING_ONLY = re.compile(
+    r"(?:oi|ola|opa|bom dia|boa tarde|boa noite)"
+    r"(?:[ .,!?]+(?:sophia|bom dia|boa tarde|boa noite|tudo bem))*[ .,!?]*"
+)
 NAME_INTRODUCTION = re.compile(
     r"(?:meu nome (?:e|eh)|me chamo|pode me chamar de) "
     r"[a-z]{2,}(?: [a-z]{2,}){0,5}"
@@ -1464,25 +1469,48 @@ def _awaiting_fastcollect_payment(session: dict) -> bool:
     return payment_quote.fastcollect_web_demo(session) and not session.get("payments")
 
 
-def _retry_before_collecting_email(
+def _opening_requests_identity(response: ModelResponse) -> bool:
+    for message in response.result:
+        text = _plain_text(message.content)
+        normalized = _normalize(text)
+        if (
+            message.tool_calls
+            or NAME_REQUEST.search(normalized)
+            or re.search(r"\bcpf\b", normalized)
+            or _asks_for_identity(text)
+        ):
+            return True
+    return False
+
+
+def _retry_premature_request(
     request: ModelRequest, response: ModelResponse
 ) -> ModelRequest | None:
-    if not any(
+    if USEDIGI_FORM_GREETING in (getattr(request.model, "tags", None) or []):
+        if not _opening_requests_identity(response):
+            return None
+        instruction = (
+            "\nSiga a etapa de abertura do Workflow. A pessoa só enviou uma saudação "
+            "e o nome já veio do formulário. Responda naturalmente à saudação e "
+            "pergunte como pode ajudar, sem solicitar dados de identificação."
+        )
+    elif any(
         message.type == "ai"
         and not message.tool_calls
         and PAYMENT_EMAIL_REQUEST.search(_normalize(_plain_text(message.content)))
         for message in response.result
     ):
+        key = get_config().get("configurable", {}).get("thread_id")
+        if not _awaiting_fastcollect_payment(SessionStore().read(key)):
+            return None
+        instruction = (
+            "\nA proposta ainda não foi registrada. Continue a etapa de pagamento. "
+            "Se a modalidade, a quantidade e o meio estão definidos, chame generate_payment_offer agora. "
+            "Se faltar algum termo, pergunte apenas pelo termo faltante. "
+            "O endereço e o canal de envio são tratados pelo Runtime após concluir a proposta."
+        )
+    else:
         return None
-    key = get_config().get("configurable", {}).get("thread_id")
-    if not _awaiting_fastcollect_payment(SessionStore().read(key)):
-        return None
-    instruction = (
-        "\nA proposta ainda não foi registrada. Continue a etapa de pagamento. "
-        "Se a modalidade, a quantidade e o meio estão definidos, chame generate_payment_offer agora. "
-        "Se faltar algum termo, pergunte apenas pelo termo faltante. "
-        "O endereço e o canal de envio são tratados pelo Runtime após concluir a proposta."
-    )
     message = request.system_message or SystemMessage(content="")
     content = message.content
     return request.override(
@@ -1501,9 +1529,13 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
     key = get_config().get("configurable", {}).get("thread_id")
     latest_human_text = _latest_human_text(request)
     session = SessionStore().read(key)
-    closed = "nostream" in (
-        getattr(getattr(request, "model", None), "tags", None) or []
-    ) and payment_quote.NO_MORE_OFFERS.search(_normalize(latest_human_text))
+    tags = getattr(getattr(request, "model", None), "tags", None) or []
+    form_greeting = USEDIGI_FORM_GREETING in tags
+    if form_greeting and _opening_requests_identity(response):
+        raise RuntimeError("opening_identity_request_repeated")
+    closed = "nostream" in tags and payment_quote.NO_MORE_OFFERS.search(
+        _normalize(latest_human_text)
+    )
     if (
         closed
         and payment_quote.cash_negotiation(session)
@@ -1528,9 +1560,10 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
             message.content = "Qual condição de pagamento você quer avaliar?"
         if not isinstance(message.content, str):
             continue
-        message.content = _sanitize_identity_request(
-            message.content, session, latest_human_text
-        )
+        if not form_greeting:
+            message.content = _sanitize_identity_request(
+                message.content, session, latest_human_text
+            )
         message.content = _with_demo_cpf_hint(message.content, session)
         if closed:
             message.content = payment_quote.without_sales_invitation(message.content)
@@ -1728,8 +1761,29 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 not unbound or getattr(tool, "name", None) not in UNBOUND_BLOCKED_TOOLS
             )
         ]
-        tool_names = {tool.name for tool in tools}
         overrides = {}
+        history = request.state.get("messages", request.messages)
+        if (
+            context_scope
+            and context_scope[0] == 2
+            and session.get("name_context") == {"provided": True, "source": "form"}
+            and not session.get("identity_verified")
+            and not unbound
+            and len(history) == 1
+            and history[0].type == "human"
+            and GREETING_ONLY.fullmatch(
+                _normalize(_plain_text(history[0].content)).strip()
+            )
+        ):
+            # Limit this turn to conversation and emit only the checked response.
+            tools = []
+            model = request.model
+            overrides["model"] = model.model_copy(
+                update={
+                    "tags": [*(model.tags or []), "nostream", USEDIGI_FORM_GREETING]
+                }
+            )
+        tool_names = {tool.name for tool in tools}
         if "generate_payment_offer" in tool_names:
             if payment_quote.NO_MORE_OFFERS.search(
                 _normalize(_latest_human_text(request))
@@ -1812,7 +1866,7 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             phases["model_prepare"] = (perf_counter() - phase) * 1000
             phase = perf_counter()
             response = self._completed(handler(observed))
-            if retry := _retry_before_collecting_email(observed, response):
+            if retry := _retry_premature_request(observed, response):
                 response = self._completed(handler(retry))
             phases["model_provider"] = (perf_counter() - phase) * 1000
             phase = perf_counter()
@@ -1839,7 +1893,7 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             phase = perf_counter()
             response = self._completed(await handler(observed))
             if retry := await asyncio.to_thread(
-                _retry_before_collecting_email, observed, response
+                _retry_premature_request, observed, response
             ):
                 response = self._completed(await handler(retry))
             phases["model_provider"] = (perf_counter() - phase) * 1000
