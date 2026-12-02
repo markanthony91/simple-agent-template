@@ -21,7 +21,17 @@ from langchain_core.messages import AIMessage, RemoveMessage, SystemMessage, Too
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from simple_agent.services import payment_quote
-from simple_agent.services.payment_options import modality_reply, payment_options
+from simple_agent.services.installment_intent import (
+    InstallmentIntent,
+    installment_intent,
+)
+from simple_agent.services.payment_options import (
+    INSTALLMENT_DATE_REPLY,
+    METHOD_LABELS,
+    installment_previews,
+    modality_reply,
+    payment_options,
+)
 from simple_agent.services.tool_registry import ToolRegistry
 from simple_agent.tool_observability import (
     extract_trace_ids,
@@ -157,6 +167,7 @@ def _direct_failure(reason: str, invite: bool) -> str:
         "payment_terms_undefined": "Os meios de pagamento da política ainda não foram definidos.",
         "payment_terms_invalid": "Os meios de pagamento publicados estão inválidos.",
         "payment_method_not_allowed": "O meio de pagamento solicitado não é permitido pela política aplicável.",
+        "installment_due_date_unresolved": INSTALLMENT_DATE_REPLY,
         "invalid_financial_value": "O valor informado é inválido.",
     }.get(reason)
     if message is None:
@@ -472,12 +483,33 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         previous = metadata.get(
             "payment_modality", metadata.get("fastcollect_modality")
         )
-        if not choice and not direct_simulation and not isinstance(previous, dict):
-            return None
         scope = portfolio_context(runtime)
         if not scope or scope[0] not in {2, 5}:
             return None
-        if direct_simulation and scope[0] != 2:
+        previous_installment = (
+            isinstance(previous, dict) and previous.get("payment_type") == "installment"
+        )
+        pending_count = metadata.get("installment_pending_count")
+        if not previous_installment or type(pending_count) is not int:
+            pending_count = None
+        date_notice = bool(metadata.get("installment_date_notice"))
+        request = installment_intent(
+            _normalize(text),
+            awaiting_count=previous_installment or date_notice,
+            installment_context=bool(
+                previous_installment
+                or date_notice
+                or metadata.get("fastcollect_entry_terms")
+                or metadata.get("payment_quote_id")
+            ),
+            date_pending=True,
+            pending_count=pending_count,
+        )
+        if scope[0] == 2 and direct_simulation:
+            request = InstallmentIntent(
+                "choose", (int(direct_simulation[1]),), "boleto"
+            )
+        if not (choice or request or isinstance(previous, dict)):
             return None
         if scope[0] == 2 and choice and choice["cash"]:
             return None
@@ -498,19 +530,39 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             or session.get("portfolio_tenant_id") != scope[1]
             or not session.get("identity_verified")
             or session.get("unbound_session")
-            or session.get("pending_payment_quote")
             or session.get("agreements")
         ):
             return None
-        if choice or direct_simulation:
+        pending = session.get("pending_payment_quote")
+        date_pending = session.get("installment_due_date_pending")
+        if (
+            request
+            and request.kind in {"values_only", "clear_date"}
+            and not date_pending
+        ):
+            return None
+        if pending and (
+            not request or pending["offer"]["payment_type"] != "installment"
+        ):
+            return None
+        if request and request.kind == "date":
+            prior_terms = metadata.get("fastcollect_entry_terms") or (
+                pending["offer"] if pending else {}
+            )
+            count = pending_count or prior_terms.get("installments")
+            with sessions.transaction(key) as current:
+                if not current.get("identity_verified") or current.get("agreements"):
+                    return None
+                current["installment_due_date_pending"] = {
+                    "counts": list(request.counts) or ([count] if count else []),
+                }
+            return self._modality_message(
+                INSTALLMENT_DATE_REPLY, {"installment_date_notice": True}
+            )
+        if choice:
             kind = "cash" if choice and choice["cash"] else "installment"
             options = payment_options(session, kind)
             if not options:
-                return None
-            if direct_simulation and (
-                "boleto" not in options["methods"]
-                or not 2 <= int(direct_simulation[1]) <= options["installments"]
-            ):
                 return None
             with sessions.transaction(key) as current:
                 if (
@@ -519,31 +571,25 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 ):
                     return None
                 current["receipts"][options["policy_path"]] = options["receipt"]
-            if direct_simulation:
-                return self._call_payment(
-                    {
-                        "payment_type": kind,
-                        "method": "boleto",
-                        "policy_path": options["policy_path"],
-                        "installments": int(direct_simulation[1]),
-                    }
+            return self._modality_message(
+                modality_reply(options), {"payment_modality": options}
+            )
+        if request and not previous_installment:
+            previous = payment_options(session, "installment")
+            if not previous:
+                return self._modality_message(
+                    "Não consegui validar as opções de parcelamento para esta dívida."
                 )
-            return {
-                "jump_to": "end",
-                "messages": [
-                    AIMessage(
-                        content=modality_reply(options),
-                        response_metadata={"finish_reason": "stop"},
-                        additional_kwargs={
-                            (
-                                "payment_modality"
-                                if scope[0] == 2
-                                else "fastcollect_modality"
-                            ): options,
-                        },
-                    )
-                ],
-            }
+            with sessions.transaction(key) as current:
+                if (
+                    not current.get("identity_verified")
+                    or current.get("snapshot_id") != previous["receipt"]["snapshot_id"]
+                ):
+                    return None
+                current["receipts"][previous["policy_path"]] = previous["receipt"]
+                session = current
+        if not isinstance(previous, dict):
+            return None
         path = previous.get("policy_path")
         receipt = previous.get("receipt")
         if (
@@ -553,50 +599,131 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             or (receipt.get("snapshot_id") != session.get("snapshot_id"))
         ):
             return None
-        methods = previous["methods"]
-        kind = previous["payment_type"]
-        if kind == "cash":
-            confirmed = re.fullmatch(
-                r"(?:(?:prefiro|quero|pode ser) (?:no |via )?)?(pix|boleto)[.!]?",
-                text,
+        if request:
+            if request.kind == "clear_date":
+                with sessions.transaction(key) as current:
+                    if current.get("agreements") or not current.get(
+                        "installment_due_date_pending"
+                    ):
+                        return None
+                    current.pop("installment_due_date_pending")
+                    current.pop("pending_payment_quote", None)
+                return self._modality_message(
+                    modality_reply(previous), {"payment_modality": previous}
+                )
+            return self._installment_reply(
+                session, previous, request, metadata.get("installment_values_only")
             )
-            if not confirmed or confirmed[1] not in methods:
-                return None
-            method = confirmed[1]
-            count = 1
-        else:
-            count = self._installment_count(text, scope[0])
-            if count is None or len(methods) != 1:
-                return None
-            method = methods[0]
-            if not 2 <= count <= previous["installments"]:
-                return None
+        if previous["payment_type"] != "cash":
+            return None
+        confirmed = re.fullmatch(
+            r"(?:(?:prefiro|quero|pode ser) (?:no |via )?)?(pix|boleto)[.!]?",
+            text,
+        )
+        if not confirmed or confirmed[1] not in previous["methods"]:
+            return None
         return self._call_payment(
             {
-                "payment_type": kind,
-                "method": method,
+                "payment_type": "cash",
+                "method": confirmed[1],
                 "policy_path": path,
+                "installments": 1,
+            }
+        )
+
+    def _installment_reply(self, session, options, request, values_only):
+        methods = options["methods"]
+        limit = options["installments"]
+        metadata = {"payment_modality": options}
+        date_pending = session.get("installment_due_date_pending")
+        if date_pending:
+            metadata["installment_date_notice"] = True
+        read_only_choice = date_pending and values_only and request.kind == "choose"
+        if (
+            date_pending
+            and request.kind not in {"values_only", "compare"}
+            and not read_only_choice
+        ):
+            return self._modality_message(INSTALLMENT_DATE_REPLY, metadata)
+        if request.kind == "choose" and request.counts == (1,) and not date_pending:
+            return self._modality_message(
+                "O parcelamento começa em 2 pagamentos. "
+                "Você quer consultar o pagamento à vista ou simular em mais vezes?",
+                metadata,
+            )
+        if request.method and request.method not in methods:
+            allowed = " ou ".join(METHOD_LABELS[method] for method in methods)
+            return self._modality_message(
+                f"O parcelamento está disponível via {allowed}. "
+                "Em quantos pagamentos você quer simular?",
+                metadata,
+            )
+        if request.kind == "choose" and not request.method and len(methods) > 1:
+            count = request.counts[0]
+            if 2 <= count <= limit and not date_pending:
+                labels = " ou ".join(
+                    METHOD_LABELS[method].capitalize() for method in methods
+                )
+                metadata["installment_pending_count"] = count
+                return self._modality_message(
+                    f"Para {count} pagamentos, você prefere {labels}?", metadata
+                )
+        if request.kind == "clarify" or (not request.method and len(methods) != 1):
+            return self._modality_message(modality_reply(options), metadata)
+        method = request.method or methods[0]
+        if request.kind in {"compare", "values_only"} or read_only_choice:
+            counts = request.counts
+            if request.kind == "values_only":
+                counts = date_pending["counts"]
+                if not counts:
+                    if limit == 2:
+                        counts = (2,)
+                    else:
+                        metadata["installment_values_only"] = True
+                        return self._modality_message(
+                            "Em quantos pagamentos quer consultar os valores? "
+                            "A data de vencimento segue em aberto.",
+                            metadata,
+                        )
+            offers = installment_previews(session, options, counts, method)
+            sections = [
+                f"**Em {offer['installments']} pagamentos**\n"
+                + payment_quote.preview(offer, method, natural=True, invite=False)
+                for offer in offers
+            ]
+            if any(count > limit for count in counts):
+                sections.insert(0, f"O limite é de {limit} pagamentos.")
+            if not offers:
+                sections.append("Não consegui simular as condições solicitadas.")
+            if date_pending:
+                sections.append(INSTALLMENT_DATE_REPLY)
+            else:
+                sections.append("Em quantos pagamentos você quer seguir?")
+            return self._modality_message("\n\n".join(sections), metadata)
+        count = request.counts[0]
+        if not 2 <= count <= limit:
+            return self._modality_message(modality_reply(options), metadata)
+        return self._call_payment(
+            {
+                "payment_type": "installment",
+                "method": method,
+                "policy_path": options["policy_path"],
                 "installments": count,
             }
         )
 
     @staticmethod
-    def _installment_count(text: str, scope_id: int) -> int | None:
-        numeric = re.fullmatch(
-            r"(?:em )?([1-9][0-9]{0,2})(?:\s*(?:x|vezes|pagamentos|parcelas))?[.!]?",
-            text,
-        )
-        if numeric:
-            return int(numeric[1])
-        if scope_id == 2:
-            named = re.fullmatch(
-                r"(?:(?:pode ser|prefiro|quero) )?(?:em )?(dois|duas|tr[eê]s)"
-                r" (?:vezes|pagamentos|parcelas)[.!]?",
-                text,
-            )
-            if named:
-                return 3 if named[1].startswith("tr") else 2
-        return None
+    def _modality_message(text, metadata=None):
+        return {
+            "jump_to": "end",
+            "messages": [
+                AIMessage(
+                    content=text,
+                    response_metadata={"finish_reason": "stop"},
+                    additional_kwargs=metadata or {},
+                )
+            ],
+        }
 
     @staticmethod
     def _call_payment(args: dict) -> dict[str, Any]:
@@ -709,6 +836,8 @@ class DirectReplyMiddleware(AgentMiddleware):
                 quote_metadata["fastcollect_entry_terms"] = payload[
                     "fastcollect_entry_terms"
                 ]
+            elif payload.get("reason") == "installment_due_date_unresolved":
+                quote_metadata["installment_date_notice"] = True
             elif payload.get("reason") not in {
                 "down_payment_required",
                 "offer_terms_missing",

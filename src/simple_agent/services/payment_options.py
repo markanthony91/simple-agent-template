@@ -13,6 +13,11 @@ from simple_agent.services.offer_policy import (
 from simple_agent.services.payment_policy import validate_requested_payment_policy
 
 METHOD_LABELS = {"pix": "Pix", "boleto": "boleto"}
+INSTALLMENT_DATE_REPLY = (
+    "A simulação não permite confirmar a data de vencimento que você pediu. "
+    "Para consultar os valores, escreva «só os valores». "
+    "Para negociar com o vencimento padrão, escreva «aceito o vencimento padrão»."
+)
 
 
 def payment_options(session, payment_type):
@@ -112,3 +117,35 @@ def modality_reply(options):
         f"O parcelamento é via {methods}, em até {options['installments']} pagamentos. "
         "Em quantos pagamentos você quer seguir?"
     )
+
+
+def installment_previews(session, options, counts, method):
+    """Price alternatives on a copy without selecting or persisting any offer."""
+    from simple_agent.tools.collection_tools import _generate_offer
+
+    path = options["policy_path"]
+    offers = []
+    with policy_document_scope():
+        for count in sorted(set(counts)):
+            if not 2 <= count <= options["installments"]:
+                continue
+            state = {**session, "offers": {}}
+            down_payment = "0"
+            try:
+                try:
+                    canonical, discount, _ = validate_requested_payment_policy(
+                        state, path, "installment", count, method
+                    )
+                except DownPaymentRequired as entry:
+                    down_payment = entry.minimum
+                    canonical, discount, _ = validate_requested_payment_policy(
+                        state, path, "installment", count, method, down_payment
+                    )
+            except (ValueError, ArithmeticError):
+                continue
+            offer = _generate_offer(
+                state, "installment", count, discount, canonical, ("", ""), down_payment
+            )
+            if offer["available"]:
+                offers.append(offer)
+    return offers

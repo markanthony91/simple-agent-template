@@ -66,6 +66,26 @@ payment:
 ---
 # Política sintética de consignado
 """
+MULTI_METHOD_POLICY = POLICY.replace(
+    "installment: [boleto]", "installment: [pix, boleto]"
+)
+TEN_PAYMENT_POLICY = MULTI_METHOD_POLICY.replace(
+    "max_installments: 4", "max_installments: 10"
+).replace("max_installments: 2}", "max_installments: 10}")
+TWO_PAYMENT_CHOICES = [
+    "2x",
+    "2 x",
+    "2×",
+    "duas vezes",
+    "2 vezes",
+    "em 2x",
+    "2 parcelas",
+    "2 vzs",
+    "2 veis",
+    "pode se em duas vese",
+    "duas parcela dá?",
+    "pode ser em duas vezes",
+]
 
 
 class DelayedModel(CountingModel):
@@ -291,10 +311,6 @@ def test_modality_and_next_choice_skip_the_model(
         ({"verified": False}, "Quero parcelar"),
         ({"scope": 2, "policy": USEDIGI_POLICY, "verified": False}, "Quero parcelar"),
         ({"scope": 2, "policy": USEDIGI_POLICY, "form": False}, "Quero parcelar"),
-        (
-            {"scope": 2, "policy": USEDIGI_POLICY},
-            "Quero simular em 4 vezes no boleto.",
-        ),
         ({"scope": 7}, "Quero parcelar"),
         ({"alternate_policy": POLICY}, "Quero parcelar"),
         (
@@ -330,3 +346,338 @@ def test_followup_requires_the_receipt_of_the_pinned_snapshot(setup):
     assert turn("2x").content == "Fluxo normal"
     assert model.calls == 1
     assert_no_financial_action("stale")
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    TWO_PAYMENT_CHOICES,
+)
+def test_fastcollect_informal_choice_keeps_the_entry_step(setup, phrase):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "informal"
+    turn = setup(days=60)(key, model, optimize=True)
+    turn("quero parcelar")
+    started = perf_counter()
+    reply = turn(phrase).content
+    print(f"{phrase}: {(perf_counter() - started) * 1000:.1f} ms, {model.calls} rounds")
+
+    assert "entrada mínima é de R$ 50,00" in reply
+    assert "2 pagamentos via boleto" in reply
+    assert model.calls == 0
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize("quantity", TWO_PAYMENT_CHOICES)
+def test_fastcollect_remembers_the_count_while_asking_for_method(setup, quantity):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "choose-method"
+    turn = setup(days=60, policy=MULTI_METHOD_POLICY)(key, model, optimize=True)
+    turn("quero parcelar")
+    reply = turn(quantity)
+    assert reply.content == "Para 2 pagamentos, você prefere Pix ou Boleto?"
+    assert reply.additional_kwargs["installment_pending_count"] == 2
+    assert turn("tanto faz").content == reply.content
+    assert_no_financial_action(key)
+
+    picked = turn("no boleto pfv")
+    assert "Em 2 pagamentos via boleto" in picked.content
+    assert "entrada mínima é de R$ 50,00" in picked.content
+    assert_no_financial_action(key)
+    assert model.calls == 0
+
+
+def test_fastcollect_uses_both_choices_if_given_in_the_same_message(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "combined-choice"
+    turn = setup(days=60, policy=MULTI_METHOD_POLICY)(key, model, optimize=True)
+    turn("quero parcelar")
+    assert "Em 2 pagamentos via PIX" in turn("2 vezes no pix").content
+    assert model.calls == 0
+    assert_no_financial_action(key)
+
+
+def test_fastcollect_accepts_a_new_count_and_a_policy_allowed_pix_choice(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "update-count"
+    turn = setup(days=121, policy=MULTI_METHOD_POLICY)(key, model, optimize=True)
+    turn("quero parcelar")
+    assert "Para 2 pagamentos" in turn("2x").content
+    assert "Para 3 pagamentos" in turn("três vezes").content
+    assert "Em 3 pagamentos via PIX" in turn("pode ser no pix").content
+    assert_no_financial_action(key)
+    assert "DUMMY-PIX-" in turn("Sim, consigo").content
+    agreement = next(iter(SessionStore().read(key)["agreements"].values()))
+    assert agreement["installments"] == 3
+    assert model.calls == 0
+
+
+def test_fastcollect_revalidates_the_policy_after_asking_for_the_method(setup):
+    model = CountingModel(responses=[say("Fluxo normal")])
+    key = "method-policy-changed"
+    turn = setup(days=60, policy=MULTI_METHOD_POLICY)(key, model, optimize=True)
+    turn("quero parcelar")
+    assert "Para 2 pagamentos" in turn("duas vezes").content
+    with SessionStore().transaction(key) as state:
+        state["snapshot_id"] = "portfolio-5-new"
+    assert turn("Pix").content == "Fluxo normal"
+    assert model.calls == 1
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize(
+    "count,word",
+    list(
+        enumerate(
+            (
+                "uma",
+                "duas",
+                "três",
+                "quatro",
+                "cinco",
+                "seis",
+                "sete",
+                "oito",
+                "nove",
+                "dez",
+            ),
+            start=1,
+        )
+    ),
+)
+@pytest.mark.parametrize("form", ("digit", "short", "numeric", "written", "payments"))
+@pytest.mark.parametrize(
+    "days,limit,policy",
+    ((60, 2, POLICY), (121, 4, POLICY), (60, 10, TEN_PAYMENT_POLICY)),
+    ids=("limit-2", "limit-4", "limit-10-multiple-methods"),
+)
+def test_fastcollect_counts_from_one_to_ten_follow_policy(
+    setup, count, word, form, days, limit, policy
+):
+    unit = "vez" if count == 1 else "vezes"
+    payment_count = {1: "um", 2: "dois"}.get(count, word)
+    phrase = {
+        "digit": str(count),
+        "short": f"{count}x",
+        "numeric": f"{count} {unit}",
+        "written": f"{word} {unit}",
+        "payments": f"{payment_count} pagamento" + ("s" if count > 1 else ""),
+    }[form]
+    key = "counts"
+    model = CountingModel(responses=[say("unexpected model call")])
+    turn = setup(days=days, policy=policy)(key, model, optimize=True)
+    assert f"até {limit} pagamentos" in turn("quero parcelar").content
+    reply = turn(phrase)
+    if count == 1:
+        assert "O parcelamento começa em 2 pagamentos." in reply.content
+        assert "à vista" in reply.content
+    elif count > limit:
+        assert f"até {limit} pagamentos" in reply.content
+    else:
+        if limit == 10:
+            assert (
+                reply.content == f"Para {count} pagamentos, você prefere Pix ou Boleto?"
+            )
+            assert reply.additional_kwargs["installment_pending_count"] == count
+            assert_no_financial_action(key)
+            reply = turn("boleto")
+        assert f"Em {count} pagamentos via boleto" in reply.content
+        terms = reply.additional_kwargs["fastcollect_entry_terms"]
+        assert terms["installments"] == count
+        assert terms["minimum_down_payment_amount"] == "50.00"
+
+    assert model.calls == 0
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
+
+
+def test_fastcollect_conflicting_choice_asks_for_a_count(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "conflicting"
+    turn = setup(days=60)(key, model, optimize=True)
+    turn("quero parcelar")
+    for phrase in ("duas nao quero 3", "sim"):
+        reply = turn(phrase).content
+        assert "até 2 pagamentos" in reply and "Em quantos pagamentos" in reply
+        assert "R$" not in reply
+        assert_no_financial_action(key)
+
+    assert "entrada mínima" in turn("em duas parcelas").content
+    assert_no_financial_action(key)
+    assert "DUMMY-BOLETO-" in turn("Sim, consigo").content
+    assert len(SessionStore().read(key)["agreements"]) == 1
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize("days,allowed", [(60, False), (121, True)])
+def test_fastcollect_comparison_prices_only_valid_options(setup, days, allowed):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "compare"
+    turn = setup(days=days)(key, model, optimize=True)
+    turn("quero parcelar")
+    started = perf_counter()
+    reply = turn("2 ou 3 depende do valor").content
+    print(
+        f"compare-{days}: {(perf_counter() - started) * 1000:.1f} ms, {model.calls} rounds"
+    )
+    assert "Em 2 pagamentos" in reply
+    assert "R$ 50,00" in reply and "R$ 1.150,00" in reply
+    assert ("Em 3 pagamentos" in reply) is allowed
+    assert ("R$ 575,00" in reply) is allowed
+    assert ("O limite é de 2 pagamentos." in reply) is not allowed
+    assert "Em quantos pagamentos você quer seguir?" in turn("sim").content
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
+    assert model.calls == 0
+
+
+def test_fastcollect_refuses_pix_and_above_policy_without_a_model(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "method-and-limit"
+    turn = setup(days=60)(key, model, optimize=True)
+    started = perf_counter()
+    reply = turn("2x no pix da?").content
+    print(
+        f"pix refusal: {(perf_counter() - started) * 1000:.1f} ms, {model.calls} rounds"
+    )
+    assert "parcelamento está disponível via boleto" in reply
+    assert "R$" not in reply
+    reply = turn("quero 4 veiz").content
+    assert "até 2 pagamentos" in reply
+    assert_no_financial_action(key)
+    assert model.calls == 0
+
+
+def test_fastcollect_date_stays_open_until_explicitly_released(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "date"
+    turn = setup(days=60)(key, model, optimize=True)
+    turn("quero parcelar")
+    turn("2x")
+    started = perf_counter()
+    reply = turn("pode 2x mas so pago depois do dia 20").content
+    print(
+        f"date notice: {(perf_counter() - started) * 1000:.1f} ms, {model.calls} rounds"
+    )
+    assert "não permite confirmar a data" in reply
+    for phrase in ("sim", "2x", "aceito"):
+        assert "não permite confirmar a data" in turn(phrase).content
+    reply = turn("só os valores").content
+    assert "R$ 50,00" in reply and "R$ 1.150,00" in reply
+    assert "e-mail" not in reply and "R$" not in turn("pode seguir").content
+    assert SessionStore().read(key)["installment_due_date_pending"]
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
+    assert "Em quantos pagamentos" in turn("aceito o vencimento padrão").content
+    assert "entrada mínima" in turn("2x").content
+    assert_no_financial_action(key)
+    assert "DUMMY-BOLETO-" in turn("Sim, consigo").content
+    assert model.calls == 0
+
+
+def test_fastcollect_tool_respects_date_when_the_normal_flow_calls_it(setup):
+    model = CountingModel(
+        responses=[
+            use(
+                "generate_payment_offer",
+                policy_path=POLICY_PATH,
+                payment_type="installment",
+                method="boleto",
+                installments=2,
+                down_payment_amount="50.00",
+            )
+        ]
+    )
+    key = "date-tool"
+    turn = setup(days=60)(key, model, optimize=True)
+    turn("quero parcelar")
+    turn("só pago depois do dia 20")
+    reply = turn("como anda a proposta").content
+    assert "não permite confirmar a data" in reply
+    assert model.calls == 1
+    assert_no_financial_action(key)
+
+
+def test_fastcollect_only_prices_the_requested_count_after_a_date_condition(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "date-count"
+    turn = setup(days=121)(key, model, optimize=True)
+    turn("quero parcelar")
+    turn("pode 3x mas so pago depois do dia 20")
+    reply = turn("só os valores").content
+    assert "Em 3 pagamentos" in reply and "R$ 575,00" in reply
+    assert "Em 4 pagamentos" not in reply
+    assert "Em quantos pagamentos" in turn("aceito o vencimento padrão").content
+    assert model.calls == 0
+    assert_no_financial_action(key)
+
+
+def test_fastcollect_comparison_after_an_offer_requires_a_new_choice(setup):
+    model = CountingModel(
+        responses=[
+            use(
+                "generate_payment_offer",
+                policy_path=POLICY_PATH,
+                payment_type="installment",
+                method="boleto",
+                installments=2,
+                down_payment_amount="50.00",
+            )
+        ]
+    )
+    key = "compare-after-offer"
+    turn = setup(days=121)(key, model, optimize=True)
+    turn("quero parcelar")
+    assert (
+        "Simulação do parcelamento"
+        in turn("só quero simular com entrada de 50").content
+    )
+    reply = turn("2 ou 3 depende do valor").content
+    assert "Em 2 pagamentos" in reply and "Em 3 pagamentos" in reply
+    assert "Em quantos pagamentos" in turn("sim").content
+    assert_no_financial_action(key)
+    assert "entrada mínima" in turn("3x").content
+    assert model.calls == 1
+    assert_no_financial_action(key)
+
+
+def test_usedigi_comparison_uses_the_same_flow_and_keeps_its_acceptance(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "usedigi-compare"
+    turn = setup(scope=2, days=90, amount="1250.00", policy=USEDIGI_POLICY)(
+        key, model, optimize=True
+    )
+    assert "até 3 pagamentos" in turn("quero parcelar").content
+    for phrase in ("2x no pix da?", "Quero simular em 4 vezes no boleto."):
+        reply = turn(phrase).content
+        assert "boleto" in reply and "R$" not in reply
+        assert_no_financial_action(key)
+
+    reply = turn("2 ou 3 depende do valor").content
+    assert "Em 2 pagamentos" in reply and "R$ 625,00" in reply
+    assert "Em 3 pagamentos" in reply and "R$ 416,66" in reply
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert "Em quantos pagamentos" in turn("sim").content
+    assert_no_financial_action(key)
+
+    reply = turn("três vezes").content
+    assert "confirme esta proposta" in reply and "DUMMY-" not in reply
+    assert_no_financial_action(key)
+    assert "DUMMY-BOLETO-" in turn("Aceito").content
+    assert model.calls == 0
+
+
+def test_usedigi_date_condition_also_blocks_a_previous_quote(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "usedigi-date"
+    turn = setup(scope=2, days=90, amount="1250.00", policy=USEDIGI_POLICY)(
+        key, model, optimize=True
+    )
+    assert (
+        "confirme esta proposta" in turn("Pode simular em 3 vezes no boleto?").content
+    )
+    assert "não permite confirmar a data" in turn("só pago depois do dia 20").content
+    assert "não permite confirmar a data" in turn("aceito").content
+    reply = turn("só os valores").content
+    assert "Em 3 pagamentos" in reply and "Em 2 pagamentos" not in reply
+    assert_no_financial_action(key)
+    assert model.calls == 0

@@ -159,6 +159,12 @@ def generate_payment_offer(
                     {"created": False, "reason": "identity_verification_required"}
                 )
             fastcollect_demo = fastcollect_web_demo(state)
+            if payment_type == "installment" and state.get(
+                "installment_due_date_pending"
+            ):
+                return _json(
+                    {"created": False, "reason": "installment_due_date_unresolved"}
+                )
             requested_discount = discount_percentage
             try:
                 policy_path, discount_percentage, _sole_method = (
@@ -222,14 +228,15 @@ def generate_payment_offer(
                     "policy_terms_undefined" if isinstance(exc, KeyError) else str(exc)
                 )
                 return _json({"created": False, "reason": reason})
-            message_id, _ = latest_user_message(runtime)
+            source_message = latest_user_message(runtime)
+            message_id, _ = source_message
             offer = _generate_offer(
                 {**state, "offers": {}},
                 payment_type,
                 installments,
                 discount_percentage,
                 policy_path,
-                runtime,
+                source_message,
                 down_payment_amount,
             )
             if not offer.get("available"):
