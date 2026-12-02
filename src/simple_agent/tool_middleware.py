@@ -323,6 +323,43 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         metadata = (
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
+        normalized = _normalize(text).strip(" .!,")
+        if metadata.get("cash_discount_refusal") and (
+            payment_quote.resumes_refusal(normalized)
+            or payment_quote.natural_quote_acceptance(text)
+            or normalized in {"tudo bem", "beleza", "compreendo", "ta bom"}
+        ):
+            key = get_config()["configurable"]["thread_id"]
+            session = SessionStore().read(key)
+            options = metadata["payment_modality"]
+            method = metadata["cash_discount_method"]
+            if (
+                payment_quote.fastcollect_web_demo(session)
+                and portfolio_context(runtime)
+                == (5, session.get("portfolio_tenant_id"))
+                and session.get("identity_verified")
+                and not session.get("unbound_session")
+                and not session.get("agreements")
+                and session.get("fastcollect_principal_demo")
+                and options["receipt"]
+                == session.get("receipts", {}).get(options["policy_path"])
+                and options["receipt"]["snapshot_id"] == session.get("snapshot_id")
+            ):
+                reply = (
+                    f"A condição anterior segue fora do limite. Podemos avaliar outra "
+                    f"condição à vista via {METHOD_LABELS[method]}."
+                )
+                return self._modality_message(
+                    negotiation_presentation.compose_discount(
+                        runtime, session, reply, method
+                    ),
+                    {
+                        "payment_quote_refused": True,
+                        "cash_discount_refusal": True,
+                        "payment_modality": options,
+                        "cash_discount_method": method,
+                    },
+                )
         if result := self._payment_modality(runtime, text, metadata):
             if (
                 result["jump_to"] == "end"
@@ -354,7 +391,6 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             if payment_quote.entry_demo_acceptance(text)
             else None
         )
-        normalized = _normalize(text).strip(" .!,")
         natural = metadata.get(
             "payment_quote_id"
         ) and payment_quote.natural_quote_acceptance(text)
@@ -1077,15 +1113,17 @@ class DirectReplyMiddleware(AgentMiddleware):
                                 == options.get("policy_path")
                                 and args.get("discount_percentage") is not None
                             ):
-                                reply = (
-                                    cash_discount_reply(
-                                        session,
-                                        options,
-                                        method,
-                                        refused_percentage=args["discount_percentage"],
-                                    )
-                                    or reply
+                                refusal = cash_discount_reply(
+                                    session,
+                                    options,
+                                    method,
+                                    refused_percentage=args["discount_percentage"],
                                 )
+                                if refusal:
+                                    quote_metadata["cash_discount_refusal"] = True
+                                    reply = negotiation_presentation.compose_discount(
+                                        runtime, session, refusal, method, refused=True
+                                    )
                             break
                 if payload.get("installment_limit"):
                     quote_metadata["installment_limit"] = payload["installment_limit"]

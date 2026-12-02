@@ -1,4 +1,14 @@
-# Agent Runtime — OKF simulator (0.22.19)
+# Agent Runtime — OKF simulator (0.22.20)
+
+## 0.22.20 — retomada de desconto após recusa
+
+No chat FastCollect, reconhecer a recusa de um percentual preserva o meio
+escolhido para o próximo pedido. Um reconhecimento sozinho não gera nova
+simulação nem registra acordo. A tool valida o novo percentual contra a
+política da sessão e o aceite continua vinculado à cotação exibida.
+Com o piloto de conversa ativo, a Sophia redige a recusa e a retomada a
+partir dos fatos validados. Se a redação estiver indisponível ou divergir
+desses fatos, o Runtime exibe a resposta segura da política.
 
 ## 0.22.19 — continuidade da negociação FastCollect
 
