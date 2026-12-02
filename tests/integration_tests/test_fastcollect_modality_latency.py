@@ -1,6 +1,7 @@
 """Compare local graph turns against the navigation seen in the chat."""
 
 import socket
+from functools import wraps
 from time import perf_counter, sleep
 
 import pytest
@@ -245,7 +246,10 @@ def test_fastcollect_principal_demo_three_conversations_follow_the_pinned_policy
         release="revised",
     )
     limited = revised("new-policy", model, optimize=True)
-    assert "ultrapassa o limite" in limited("Consigo 10% de desconto à vista?").content
+    assert (
+        "limite de desconto é de 5%"
+        in limited("Consigo 10% de desconto à vista?").content
+    )
     assert_no_financial_action("new-policy")
     assert "R$ 1.140,00" in limited("Consigo 5% de desconto à vista?").content
     assert_no_financial_action("new-policy")
@@ -327,7 +331,10 @@ def test_fastcollect_discount_refusal_keeps_the_same_method(setup, select_first)
         turn("Quero desconto")
         assert "prefere Pix ou boleto" in turn("41%").content
         refusal = turn("Boleto").content
-    assert "ultrapassa o limite" in refusal
+    assert "Para o boleto à vista, o limite de desconto é de 40%." in refusal
+    assert "Os 41% que você pediu ficam acima desse limite." in refusal
+    assert "?" not in refusal
+    assert "Informe outra opção" not in refusal
     assert_no_financial_action(key)
     assert "R$ 960,00" in turn("20%").content
     assert_no_financial_action(key)
@@ -704,14 +711,32 @@ def test_fastcollect_conflicting_choice_asks_for_a_count(setup):
     assert model.calls == 0
 
 
-@pytest.mark.parametrize("days,allowed", [(60, False), (121, True)])
-def test_fastcollect_comparison_prices_only_valid_options(setup, days, allowed):
+@pytest.mark.parametrize(
+    "days,allowed,comparison,accept",
+    [
+        (60, False, "2 ou 3 depende do valor", "sim"),
+        (60, False, "2 ou 3, depende do valor", "pode ser"),
+        (121, True, "2 ou 3 depende do valor", "sim"),
+    ],
+)
+def test_fastcollect_comparison_prices_only_valid_options(
+    setup, monkeypatch, days, allowed, comparison, accept
+):
     model = CountingModel(responses=[say("unexpected model call")])
+    original_tool = generate_payment_offer.func
+    calls = []
+
+    @wraps(original_tool)
+    def track_tool(*args, **kwargs):
+        calls.append(kwargs)
+        return original_tool(*args, **kwargs)
+
+    monkeypatch.setattr(generate_payment_offer, "func", track_tool)
     key = "compare"
     turn = setup(days=days)(key, model, optimize=True)
     turn("quero parcelar")
     started = perf_counter()
-    reply = turn("2 ou 3 depende do valor").content
+    reply = turn(comparison).content
     print(
         f"compare-{days}: {(perf_counter() - started) * 1000:.1f} ms, {model.calls} rounds"
     )
@@ -720,8 +745,47 @@ def test_fastcollect_comparison_prices_only_valid_options(setup, days, allowed):
     assert ("Em 3 pagamentos" in reply) is allowed
     assert ("R$ 575,00" in reply) is allowed
     assert ("O limite é de 2 pagamentos." in reply) is not allowed
-    assert "Em quantos pagamentos você quer seguir?" in turn("sim").content
+    assert not calls
     assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
+    print(reply)
+    started = perf_counter()
+    following = turn(accept).content
+    print(
+        f"follow-up-{days}: {(perf_counter() - started) * 1000:.1f} ms, "
+        f"{model.calls} model calls, {len(calls)} offer tool calls"
+    )
+    print(following)
+    if allowed:
+        assert "Em quantos pagamentos você quer seguir?" in following
+        assert "pending_payment_quote" not in SessionStore().read(key)
+        assert not calls
+    else:
+        assert "Posso preparar a proposta nessa condição?" in reply
+        assert "Em quantos pagamentos" not in reply
+        assert "R$ 50,00" in following and "R$ 1.150,00" in following
+        assert "DUMMY-" not in following and "e-mail" not in following
+        pending = SessionStore().read(key)["pending_payment_quote"]
+        assert pending["method"] == "boleto"
+        assert pending["offer"]["installment_schedule"] == ["50.00", "1150.00"]
+        assert len(calls) == 1
+    assert_no_financial_action(key)
+    assert model.calls == 0
+
+
+def test_fastcollect_comparison_choice_preserves_the_due_date_condition(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "compare-date"
+    turn = setup(days=60)(key, model, optimize=True)
+    turn("quero parcelar")
+    assert "preparar a proposta" in turn("2 ou 3, depende do valor").content
+    assert "não permite confirmar a data" in turn("Só consigo depois do dia 20").content
+    assert "não permite confirmar a data" in turn("sim").content
+    assert "R$ 1.150,00" in turn("só os valores").content
+    assert "não permite confirmar a data" in turn("pode seguir").content
+    state = SessionStore().read(key)
+    assert state["installment_due_date_pending"]["counts"] == [2]
+    assert "pending_payment_quote" not in state
     assert_no_financial_action(key)
     assert model.calls == 0
 

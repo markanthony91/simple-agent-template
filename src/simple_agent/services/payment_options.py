@@ -123,7 +123,7 @@ def modality_reply(options):
     )
 
 
-def cash_discount_reply(session, options, method):
+def cash_discount_reply(session, options, method, *, refused_percentage=None):
     from simple_agent.services.payment_quote import brl
 
     receipt = options["receipt"]
@@ -140,14 +140,27 @@ def cash_discount_reply(session, options, method):
             else:
                 tier = overdue_tier(tiers, debt_days_overdue(session["fixture"]))
                 percent = money(tier["max_discount_percentage"])
-            if not percent:
+            if refused_percentage is not None and (
+                tiers is None or money(refused_percentage) <= percent
+            ):
+                return None
+            if not percent and refused_percentage is None:
                 return f"A política desta dívida prevê pagamento {label} sem desconto."
             _, total = validate_and_price_policy(scoped, path, "cash", 1, percent)
     except (ArithmeticError, KeyError, OSError, TypeError, ValueError):
+        if refused_percentage is not None:
+            return None
         return (
             f"Não consegui confirmar uma condição de desconto {label} para esta dívida."
         )
     rate = format(percent.normalize(), "f").replace(".", ",")
+    if refused_percentage is not None:
+        requested = format(money(refused_percentage).normalize(), "f").replace(".", ",")
+        payment = "o Pix" if method == "pix" else "o boleto"
+        return (
+            f"Para {payment} à vista, o limite de desconto é de {rate}%. "
+            f"Os {requested}% que você pediu ficam acima desse limite."
+        )
     if tiers is not None:
         return f"Para pagamento {label}, a política permite até {rate}% de desconto nesta dívida."
     return f"Pela política, o pagamento {label} tem {rate}% de desconto e fica em {brl(total)}."
