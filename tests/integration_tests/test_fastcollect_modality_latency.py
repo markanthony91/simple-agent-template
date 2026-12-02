@@ -114,8 +114,10 @@ def setup(isolated, monkeypatch):
         alternate_policy=None,
         amount="1200.00",
         form=True,
+        principal_demo=False,
+        release="synthetic",
     ):
-        snapshot = f"portfolio-{scope}-synthetic"
+        snapshot = f"portfolio-{scope}-{release}"
         branch = USEDIGI_BRANCH if scope == 2 else BRANCH
         policy_path = USEDIGI_POLICY_PATH if scope == 2 else POLICY_PATH
         if scope == 2:
@@ -129,6 +131,7 @@ def setup(isolated, monkeypatch):
                 **DEFAULT_FIXTURE["debt"],
                 "current_amount": amount,
                 "days_overdue": days,
+                **({"principal_balance": amount} if principal_demo else {}),
             },
         }
         SimulatorStore.for_portfolio(scope).save(fixture)
@@ -149,6 +152,8 @@ def setup(isolated, monkeypatch):
                 session["identity_verified"] = verified
                 if form:
                     session["name_context"] = {"provided": True, "source": "form"}
+                if principal_demo:
+                    session["fastcollect_principal_demo"] = True
             graph = create_agent(
                 model=model,
                 tools=[okf_index, okf_read, generate_payment_offer],
@@ -177,6 +182,102 @@ def setup(isolated, monkeypatch):
         return run
 
     return seed
+
+
+PRINCIPAL_DEMO_POLICY = POLICY.replace(
+    '  max_discount_percentage: "0"\n  offer_discount_percentage: "0"\n',
+    """  max_discount_percentage: "40"
+  by_payment_type:
+    cash:
+      max_discount_percentage: "40"
+      discount_basis: principal_balance
+      max_discount_tiers:
+        - {min_days_overdue: 31, max_days_overdue: 60, max_discount_percentage: "40"}
+    installment:
+      max_discount_percentage: "0"
+      offer_discount_percentage: "0"
+""",
+)
+
+
+def test_fastcollect_principal_demo_three_conversations_follow_the_pinned_policy(setup):
+    policy = PRINCIPAL_DEMO_POLICY
+    original = setup(days=60, policy=policy, principal_demo=True, release="original")
+    model = CountingModel(responses=[say("unexpected model call")])
+    discounted = original("explicit-10", model, optimize=True)
+    assert "prefere Pix ou boleto" in discounted("Quero pagar à vista").content
+    assert "prefere Pix ou boleto" in discounted("Consigo 10% de desconto?").content
+    quote = discounted("Pix").content
+    assert "R$ 1.080,00" in quote and "R$ 120,00" in quote
+    assert_no_financial_action("explicit-10")
+    original_question = discounted(
+        "Se eu pagar à vista via Pix, tenho 10% de desconto? "
+        "Só quero consultar a condição por enquanto."
+    ).content
+    assert "R$ 1.080,00" in original_question and "DUMMY-" not in original_question
+    assert_no_financial_action("explicit-10")
+
+    full = original("no-discount", model, optimize=True)
+    full("Quero pagar à vista")
+    assert "DUMMY-BOLETO-" in full("Boleto").content
+    assert (
+        next(iter(SessionStore().read("no-discount")["agreements"].values()))[
+            "discount_percentage"
+        ]
+        == "0"
+    )
+
+    revised = setup(
+        days=60,
+        policy=policy.replace('"40"', '"5"').replace(
+            "cash: [pix, boleto]", "cash: [pix]"
+        ),
+        principal_demo=True,
+        release="revised",
+    )
+    limited = revised("new-policy", model, optimize=True)
+    assert "ultrapassa o limite" in limited("Consigo 10% de desconto à vista?").content
+    assert_no_financial_action("new-policy")
+    assert "R$ 1.140,00" in limited("Consigo 5% de desconto à vista?").content
+    assert_no_financial_action("new-policy")
+    assert "DUMMY-PIX-" in limited("Aceito").content
+    assert "DUMMY-PIX-" in discounted("Aceito").content
+    for key, release, total, percent in (
+        ("explicit-10", "original", "1080.00", "10"),
+        ("no-discount", "original", "1200.00", "0"),
+        ("new-policy", "revised", "1140.00", "5"),
+    ):
+        state = SessionStore().read(key)
+        assert state["snapshot_id"] == f"portfolio-5-{release}"
+        assert len(state["agreements"]) == len(state["payments"]) == 1
+        assert not state["deliveries"]
+        agreement = next(iter(state["agreements"].values()))
+        assert agreement["discount_percentage"] == percent
+        assert agreement["negotiated_amount"] == total
+        print(f"{key}: ${total}, desconto {percent}%, política {release}")
+    assert model.calls == 0
+
+
+def test_fastcollect_principal_demo_blocks_an_unrequested_model_discount(setup):
+    run = setup(days=60, policy=PRINCIPAL_DEMO_POLICY, principal_demo=True)
+    model = CountingModel(
+        responses=[
+            use(
+                "generate_payment_offer",
+                policy_path=POLICY_PATH,
+                payment_type="cash",
+                method="pix",
+                discount_percentage="10",
+            )
+        ]
+    )
+    key = "unrequested-discount"
+    turn = run(key, model, optimize=True)
+    turn("Quero pagar à vista")
+    reply = turn("Quais são minhas opções?").content
+    assert "informe qual percentual" in reply
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
 
 
 @pytest.mark.parametrize(

@@ -22,10 +22,12 @@ from simple_agent.services.offer_policy import (
     CanonicalPolicyRequired,
     DownPaymentRequired,
     InstallmentLimitExceeded,
+    money,
     policy_document_scope,
 )
 from simple_agent.services.payment_quote import (
     confirmed_quote,
+    demo_cash_discount_authorized,
     direct_demo_consent,
     fastcollect_web_demo,
 )
@@ -167,6 +169,20 @@ def generate_payment_offer(
                 )
             requested_discount = discount_percentage
             try:
+                if (
+                    fastcollect_demo
+                    and state.get("fastcollect_principal_demo")
+                    and payment_type == "cash"
+                    and discount_percentage is not None
+                    and (percent := money(discount_percentage))
+                    and not demo_cash_discount_authorized(
+                        runtime.state.get("messages", []),
+                        state.get("pending_payment_quote"),
+                        percent,
+                        method,
+                    )
+                ):
+                    raise ValueError("discount_request_required")
                 policy_path, discount_percentage, _sole_method = (
                     validate_requested_payment_policy(
                         state,

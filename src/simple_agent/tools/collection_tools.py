@@ -13,7 +13,11 @@ from uuid import uuid4
 from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
 
-from simple_agent.services.offer_policy import money, validate_policy
+from simple_agent.services.offer_policy import (
+    money,
+    validate_and_price_policy,
+    validate_policy,
+)
 from simple_agent.services.session_store import (
     SessionStore,
     latest_user_message,
@@ -232,7 +236,7 @@ def _generate_offer(
     count = 1 if payment_type == "cash" else installments
     try:
         discount = money(discount_percentage)
-        evidence = validate_policy(
+        evidence, total = validate_and_price_policy(
             state, policy_path, payment_type, count, discount, down_payment_amount
         )
     except (ValueError, ArithmeticError) as exc:
@@ -252,9 +256,6 @@ def _generate_offer(
     ):
         return previous
     current = money(fixture.get("debt", {}).get("current_amount", 0))
-    total = (current * (1 - discount / 100)).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
     remaining_count = count - bool(entry)
     cents, remainder = divmod(int((total - entry) * 100), remaining_count)
     schedule = [

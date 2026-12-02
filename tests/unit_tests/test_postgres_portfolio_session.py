@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 
@@ -170,6 +171,7 @@ def test_postgres_portfolio_session_is_scoped_and_never_uses_global_fixture(
             "debt": {
                 "debt_id": "debt-2",
                 "current_amount": "850.00",
+                "principal_balance": "400.00",
                 "due_date": "2026-08-17",
             },
         },
@@ -193,6 +195,7 @@ def test_postgres_portfolio_session_is_scoped_and_never_uses_global_fixture(
     assert db.row["state"]["fixture"]["phone"] == "+5511999999999"
     assert db.row["state"]["fixture"]["debt"]["current_amount"] == "456.00"
     assert db.row["state"]["fixture"]["debt"]["original_amount"] == "456.00"
+    assert "principal_balance" not in db.row["state"]["fixture"]["debt"]
     assert db.row["state"]["fixture"]["debt"]["days_overdue"] == 60
     assert db.row["state"]["portfolio_scope_id"] == 2
     assert db.row["state"]["name_context"] == {"provided": True, "source": "form"}
@@ -214,6 +217,7 @@ def test_postgres_portfolio_session_is_scoped_and_never_uses_global_fixture(
     db.row["state"] = {"fixture": {"customer_id": "global"}, "identity_verified": True}
     assert store.ensure_portfolio("thread-1", 2, "tenant-2") is True
     assert db.row["state"]["fixture"]["customer_id"] == "customer-2"
+    assert db.row["state"]["fixture"]["debt"]["principal_balance"] == "400.00"
     assert "identity_validated" not in db.row["state"]["fixture"]
     assert db.row["state"]["identity_verified"] is False
     assert (db.row["customer_id"], db.row["debt_id"]) == ("customer-2", "debt-2")
@@ -221,6 +225,59 @@ def test_postgres_portfolio_session_is_scoped_and_never_uses_global_fixture(
     db.row["state"] = {"demo_session": True}
     assert store.ensure_portfolio("thread-1", 2, "tenant-2") is False
     assert db.row["state"] == {"demo_session": True}
+
+
+@pytest.mark.parametrize(
+    "scope,authenticated,amount,expected",
+    [
+        (5, True, "1200.00", True),
+        (5, False, "1200.00", False),
+        (5, True, "1300.00", False),
+        (2, True, "1200.00", False),
+    ],
+)
+def test_only_the_authenticated_fastcollect_demo_keeps_a_matching_principal(
+    monkeypatch, scope, authenticated, amount, expected
+):
+    from simple_agent.services.simulator_store import DEFAULT_FIXTURE
+
+    db = FakeDB()
+    simulator = SimpleNamespace(
+        exists=lambda: True,
+        load=lambda: {
+            **DEFAULT_FIXTURE,
+            "fastcollect_demo_principal_balance": "1200.00",
+        },
+    )
+    monkeypatch.setenv("SESSION_DATABASE_URL", "postgresql://synthetic")
+    monkeypatch.setattr(
+        module,
+        "_pool",
+        lambda _dsn: SimpleNamespace(connection=lambda: nullcontext(db)),
+    )
+    monkeypatch.setattr(
+        module.SimulatorStore, "for_portfolio", lambda _scope: simulator
+    )
+    store = module.PostgresSessionStore()
+    assert store.ensure_portfolio(
+        "test-principal",
+        scope,
+        "tenant",
+        snapshot_id="synthetic",
+        demo_profile={
+            "full_name": "Cliente teste",
+            "cpf": "12345678901",
+            "current_amount": amount,
+            "days_overdue": 60,
+        },
+        name_provided=True,
+        authenticated_fastcollect_demo=authenticated,
+    )
+    state = db.row["state"]
+    assert state.get("fastcollect_principal_demo", False) is expected
+    principal = state["fixture"]["debt"].get("principal_balance")
+    assert principal == ("1200.00" if expected else None)
+    assert "fastcollect_demo_principal_balance" not in state["fixture"]
 
 
 def test_concurrent_first_sessions_share_one_connection_pool(monkeypatch):

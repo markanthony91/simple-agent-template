@@ -1,4 +1,17 @@
-# Agent Runtime — OKF simulator (0.22.13)
+# Agent Runtime — OKF simulator (0.22.14)
+
+## 0.22.14 — desconto sobre o saldo do principal
+
+Uma política pode declarar `discount_basis: principal_balance` na modalidade
+autorizada. A validação e a cotação calculam o desconto sobre o principal
+explícito de `debt.principal_balance` e abatem o resultado do saldo atualizado.
+A ausência do principal bloqueia desconto positivo quando essa base é exigida.
+O formulário público substitui o saldo total e descarta o principal da ficha
+modelo. Na homologação autenticada do FastCollect, o Runtime aceita o principal
+sintético configurado em `fastcollect_demo_principal_balance` se ele coincidir
+com o saldo do formulário. Nesse caso, carrega o percentual pedido explicitamente
+até a cotação à vista.
+O teto, a base e os meios continuam definidos pela política fixada na sessão.
 
 ## 0.22.13 — escolhas e comparação de parcelamento na UseDigi e no FastCollect
 
