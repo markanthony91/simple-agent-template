@@ -237,6 +237,8 @@ class PostgresSessionStore:
                         fixture["phone"] = demo_profile["phone"]
                     fixture["debt"]["current_amount"] = demo_profile["current_amount"]
                     fixture["debt"]["original_amount"] = demo_profile["current_amount"]
+                    # A form-provided balance cannot reuse the simulator's principal.
+                    fixture["debt"].pop("principal_balance", None)
                     fixture["debt"]["days_overdue"] = demo_profile["days_overdue"]
                     fixture["debt"]["due_date"] = (
                         datetime.now(timezone.utc).date()

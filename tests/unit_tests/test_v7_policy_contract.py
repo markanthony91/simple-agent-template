@@ -1,16 +1,23 @@
 """The v7 overdue limits authorize only the declared terms."""
 
+import pytest
 import yaml
 
+from simple_agent.services.session_store import SessionStore
 from simple_agent.tools.payment_tools import generate_payment_offer
 
 from .test_collection_identity_gates import call
 from .test_modality_policy_contract import prepare
-from .test_pilot_journeys import PATH, read_policy
+from .test_pilot_journeys import PATH, assert_no_financial_action, read_policy
 
 
-def v7_offer(store, key, days, basis=None, **terms):
-    rt, _ = prepare(store, key, days=days)
+def v7_offer(
+    store, key, days, basis=None, *, amount="5873.42", principal_balance=None, **terms
+):
+    rt, _ = prepare(store, key, days=days, amount=amount)
+    if principal_balance is not None:
+        with SessionStore().transaction(key) as state:
+            state["fixture"]["debt"]["principal_balance"] = principal_balance
     path = store.bundle_root(store.active_bundle_id()) / PATH
     _, header, body = path.read_text().split("---", 2)
     meta = yaml.safe_load(header)
@@ -169,3 +176,43 @@ def test_v7_pix_and_boleto_and_boundaries(isolated):
     assert out_of_range == {"created": False, "reason": "policy_terms_exceeded"}
     day_181 = v7_offer(isolated, "v7-gap", 181, payment_type="cash", method="pix")
     assert day_181 == {"created": False, "reason": "policy_terms_undefined"}
+
+
+@pytest.mark.parametrize(
+    "basis,principal,requested,expected",
+    [
+        ("principal_balance", "1000.00", "10", "1100.00"),
+        ("current_amount", "1000.00", "10", "1080.00"),
+        ("principal_balance", None, None, "1200.00"),
+        ("principal_balance", None, "10", "principal_balance_unavailable"),
+        ("principal_balance", "0", "10", "invalid_principal_balance"),
+        ("principal_balance", "1200.01", "10", "invalid_principal_balance"),
+        ("principal_balance", "1000.001", "10", "invalid_principal_balance"),
+        ("principal_balance", "unknown", "10", "invalid_principal_balance"),
+        ("principal_balance", "1000.00", "60.01", "policy_terms_exceeded"),
+        (None, "1000.00", "10", "policy_terms_undefined"),
+    ],
+)
+def test_v7_discount_principal_basis_accounts_for_remaining_charges(
+    isolated, basis, principal, requested, expected
+):
+    key = "principal-basis"
+    result = v7_offer(
+        isolated,
+        key,
+        60,
+        basis,
+        amount="1200.00",
+        principal_balance=principal,
+        payment_type="cash",
+        method="pix",
+        **({"discount_percentage": requested} if requested is not None else {}),
+    )
+    assert result["created"] is False
+    if expected in {"1100.00", "1080.00", "1200.00"}:
+        assert result["simulated"]
+        assert result["offer"]["negotiated_amount"] == expected
+        assert result["offer"]["installment_schedule"] == [expected]
+    else:
+        assert result["reason"] == expected
+    assert_no_financial_action(key)

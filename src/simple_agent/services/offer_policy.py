@@ -262,14 +262,14 @@ def overdue_tier(tiers: list, days: int) -> dict:
     return found[0]
 
 
-def validate_policy(
+def validate_and_price_policy(
     state: dict,
     path: str,
     payment_type: str,
     count: int,
     discount: Decimal,
     down_payment_amount: str = "0",
-) -> dict:
+) -> tuple[dict, Decimal]:
     snapshot = state.get("snapshot_id")
     receipt = state.get("receipts", {}).get(path)
     if not snapshot or not receipt:
@@ -318,6 +318,7 @@ def validate_policy(
     if maximum > 100 or offered > maximum:
         raise ValueError("policy_terms_invalid")
     max_installments = policy["max_installments"]
+    discount_basis = policy.get("discount_basis")
     if "max_discount_tiers" in policy:
         tier = overdue_tier(policy["max_discount_tiers"], debt_days_overdue(fixture))
         if set(tier) != {
@@ -331,7 +332,7 @@ def validate_policy(
             raise ValueError("policy_terms_invalid")
         if discount > tier_maximum:
             raise ValueError("policy_terms_exceeded")
-        if discount and policy.get("discount_basis") != "current_amount":
+        if discount and discount_basis not in ("current_amount", "principal_balance"):
             raise ValueError("policy_terms_undefined")
     entry_rule = policy.get("down_payment", {})
     if not isinstance(entry_rule, dict) or set(entry_rule) - {
@@ -392,10 +393,21 @@ def validate_policy(
         if payment_type == "installment":
             raise InstallmentLimitExceeded(max_installments, entry_required)
         raise ValueError("policy_terms_exceeded")
+    debt = fixture.get("debt", {})
+    current = money(debt.get("current_amount", 0))
+    base = current
+    cent = Decimal("0.01")
+    if discount and discount_basis == "principal_balance":
+        if debt.get("principal_balance") is None:
+            raise ValueError("principal_balance_unavailable")
+        try:
+            base = money(debt["principal_balance"])
+        except (ValueError, ArithmeticError):
+            raise ValueError("invalid_principal_balance") from None
+        if not 0 < base <= current or base != base.quantize(cent):
+            raise ValueError("invalid_principal_balance")
     # Compare the smallest actual installment after cent rounding, not an average.
-    total = (
-        money(fixture.get("debt", {}).get("current_amount", 0)) * (1 - discount / 100)
-    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total = (current - base * discount / 100).quantize(cent, rounding=ROUND_HALF_UP)
     entry = money(down_payment_amount)
     if entry != entry.quantize(Decimal("0.01")):
         raise ValueError("invalid_down_payment")
@@ -417,7 +429,7 @@ def validate_policy(
         smallest = Decimal(int((total - entry) * 100) // (count - bool(entry))) / 100
         if smallest < money(policy["min_installment_amount"]):
             raise ValueError("installment_amount_below_minimum")
-    return {
+    evidence = {
         "path": canonical,
         "content_hash": receipt["hash"],
         "snapshot_id": snapshot,
@@ -425,3 +437,18 @@ def validate_policy(
             (discount if "max_discount_tiers" in policy else offered).normalize(), "f"
         ),
     }
+    return evidence, total
+
+
+def validate_policy(
+    state: dict,
+    path: str,
+    payment_type: str,
+    count: int,
+    discount: Decimal,
+    down_payment_amount: str = "0",
+) -> dict:
+    evidence, _ = validate_and_price_policy(
+        state, path, payment_type, count, discount, down_payment_amount
+    )
+    return evidence

@@ -157,6 +157,8 @@ def _direct_failure(reason: str, invite: bool) -> str:
         "policy_not_published": "A política encontrada ainda não está publicada e não autoriza uma proposta.",
         "policy_not_current": "A política encontrada não está vigente e não autoriza uma proposta.",
         "policy_terms_undefined": "As condições da política ainda não foram definidas.",
+        "principal_balance_unavailable": "Preciso confirmar o saldo do principal para calcular esse desconto.",
+        "invalid_principal_balance": "Não consegui validar o saldo do principal para calcular esse desconto.",
         "invalid_down_payment": "O valor de entrada informado não é válido para esse parcelamento. Nenhum acordo foi criado.",
         "down_payment_not_allowed": "A política não permite entrada para essa modalidade. Nenhum acordo foi criado.",
         "negotiated_amount_below_minimum": "O total negociado fica abaixo do mínimo permitido pela política. Nenhum acordo foi criado.",

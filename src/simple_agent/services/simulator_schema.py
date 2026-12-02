@@ -13,6 +13,9 @@ class Debt(BaseModel):
     debt_id: str
     current_amount: Amount
     original_amount: Amount | None = None
+    principal_balance: (
+        Annotated[Decimal, Field(gt=0, decimal_places=2, allow_inf_nan=False)] | None
+    ) = None
     due_date: str | None = None
 
 

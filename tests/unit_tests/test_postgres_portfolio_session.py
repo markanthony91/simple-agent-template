@@ -170,6 +170,7 @@ def test_postgres_portfolio_session_is_scoped_and_never_uses_global_fixture(
             "debt": {
                 "debt_id": "debt-2",
                 "current_amount": "850.00",
+                "principal_balance": "400.00",
                 "due_date": "2026-08-17",
             },
         },
@@ -193,6 +194,7 @@ def test_postgres_portfolio_session_is_scoped_and_never_uses_global_fixture(
     assert db.row["state"]["fixture"]["phone"] == "+5511999999999"
     assert db.row["state"]["fixture"]["debt"]["current_amount"] == "456.00"
     assert db.row["state"]["fixture"]["debt"]["original_amount"] == "456.00"
+    assert "principal_balance" not in db.row["state"]["fixture"]["debt"]
     assert db.row["state"]["fixture"]["debt"]["days_overdue"] == 60
     assert db.row["state"]["portfolio_scope_id"] == 2
     assert db.row["state"]["name_context"] == {"provided": True, "source": "form"}
@@ -214,6 +216,7 @@ def test_postgres_portfolio_session_is_scoped_and_never_uses_global_fixture(
     db.row["state"] = {"fixture": {"customer_id": "global"}, "identity_verified": True}
     assert store.ensure_portfolio("thread-1", 2, "tenant-2") is True
     assert db.row["state"]["fixture"]["customer_id"] == "customer-2"
+    assert db.row["state"]["fixture"]["debt"]["principal_balance"] == "400.00"
     assert "identity_validated" not in db.row["state"]["fixture"]
     assert db.row["state"]["identity_verified"] is False
     assert (db.row["customer_id"], db.row["debt_id"]) == ("customer-2", "debt-2")

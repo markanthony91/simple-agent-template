@@ -22,6 +22,10 @@ def test_demo_profile_validates_identity_fields():
     assert oss_runtime.DemoProfile.model_validate(profile).cpf == "52998224725"
     with pytest.raises(ValidationError):
         oss_runtime.DemoProfile.model_validate({**profile, "cpf": "11111111111"})
+    with pytest.raises(ValidationError):
+        oss_runtime.DemoProfile.model_validate(
+            {**profile, "principal_balance": "500.00"}
+        )
 
 
 @pytest.mark.parametrize(
