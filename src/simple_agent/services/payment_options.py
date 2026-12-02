@@ -20,13 +20,14 @@ INSTALLMENT_DATE_REPLY = (
 )
 
 
-def payment_options(session, payment_type, *, allow_single_cash_method=False):
+def payment_options(session, payment_type):
     from simple_agent.tools.okf_tools import scoped_service
 
     snapshot = session.get("snapshot_id")
     scope = session.get("portfolio_scope_id")
     if (
-        scope not in {2, 5}
+        type(scope) is not int
+        or scope <= 0
         or not isinstance(snapshot, str)
         or not snapshot.startswith(f"portfolio-{scope}-")
     ):
@@ -69,11 +70,6 @@ def payment_options(session, payment_type, *, allow_single_cash_method=False):
             if (
                 not isinstance(methods, list)
                 or not methods
-                or (
-                    payment_type == "cash"
-                    and len(methods) < 2
-                    and not allow_single_cash_method
-                )
                 or len(set(methods)) != len(methods)
                 or not all(method in METHOD_LABELS for method in methods)
             ):
@@ -116,6 +112,8 @@ def payment_options(session, payment_type, *, allow_single_cash_method=False):
 def modality_reply(options):
     methods = " ou ".join(METHOD_LABELS[method] for method in options["methods"])
     if options["payment_type"] == "cash":
+        if len(options["methods"]) == 1:
+            return f"O pagamento à vista é via {methods}. Quer simular por esse meio?"
         return f"Para pagar à vista, você prefere {methods}?"
     return (
         f"O parcelamento é via {methods}, em até {options['installments']} pagamentos. "

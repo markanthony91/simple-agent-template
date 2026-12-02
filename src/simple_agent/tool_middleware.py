@@ -487,7 +487,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             "payment_modality", metadata.get("fastcollect_modality")
         )
         scope = portfolio_context(runtime)
-        if not scope or scope[0] not in {2, 5}:
+        if not scope:
             return None
         previous_installment = (
             isinstance(previous, dict) and previous.get("payment_type") == "installment"
@@ -567,6 +567,8 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         ):
             return None
         if request and request.kind == "date":
+            if not payment_options(session, "installment"):
+                return None
             prior_terms = metadata.get("fastcollect_entry_terms") or (
                 pending["offer"] if pending else {}
             )
@@ -582,9 +584,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             )
         if choice or cash_discount:
             kind = "cash" if cash_discount or choice["cash"] else "installment"
-            options = payment_options(
-                session, kind, allow_single_cash_method=bool(cash_discount)
-            )
+            options = payment_options(session, kind)
             if not options:
                 if cash_discount:
                     return self._modality_message(
@@ -623,9 +623,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if request and not previous_installment:
             previous = payment_options(session, "installment")
             if not previous:
-                return self._modality_message(
-                    "Não consegui validar as opções de parcelamento para esta dívida."
-                )
+                return None
             with sessions.transaction(key) as current:
                 if (
                     not current.get("identity_verified")
@@ -663,6 +661,8 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if previous["payment_type"] != "cash":
             return None
         method = payment_quote.cash_method_choice(text)
+        if len(previous["methods"]) == 1 and payment_quote.entry_demo_acceptance(text):
+            method = previous["methods"][0]
         if method not in previous["methods"]:
             return None
         return self._call_payment(

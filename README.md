@@ -1,4 +1,15 @@
-# Agent Runtime — OKF simulator (0.22.14)
+# Agent Runtime — OKF simulator (0.22.15)
+
+## 0.22.15 — negociação rápida por política da carteira
+
+No chat iniciado pelo formulário, o Runtime pode pular as rodadas de modelo
+para escolhas claras de modalidade, meio e quantidade após validar a
+identidade. A carteira precisa habilitar `okf_read` e `generate_payment_offer`
+e ter uma política canônica, vigente e válida no snapshot da sessão. O caminho
+rápido usa os meios, os limites e as entradas declarados pela própria carteira.
+Uma carteira com um único meio à vista pode apresentá-lo diretamente para
+simulação. A UseDigi conserva seu fluxo atual de Pix e a FastCollect conserva
+o desconto explícito à vista da ficha de homologação.
 
 ## 0.22.14 — desconto sobre o saldo do principal
 
