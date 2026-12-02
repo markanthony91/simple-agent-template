@@ -351,20 +351,29 @@ def test_fastcollect_resume_discount_after_ack(
         policy = PRINCIPAL_DEMO_POLICY.replace("cash: [pix, boleto]", "cash: [pix]")
     else:
         policy = PRINCIPAL_DEMO_POLICY
-    refusal = f"No {method} à vista, 41% ultrapassa o teto de 40%."
-    resume = f"Dá para rever outra condição no {method} à vista dentro do limite."
+    label = "Pix" if method == "pix" else method
+    refusal = "41% ultrapassa o teto de 40%."
+    resume = (
+        "dá para rever outra condição dentro do limite."
+        if single_method
+        else "podemos avaliar uma condição diferente respeitando o limite."
+    )
     stages = []
 
-    def generate(context, instruction, data, *, max_tokens):
+    def generate(context, instruction, data, *, max_tokens, timeout=2):
         stage = data["etapa"]
         stages.append(stage)
         if stage == "discount_refusal":
+            assert data["teto"] == "40%" and data["pedido"] == "41%"
+            assert "reconheceu" not in instruction
             if invalid_wording:
                 return refusal.rstrip(".") + ", mas consigo dar esse desconto."
             return refusal
         if stage == "discount_resume":
+            assert set(data) == {"etapa", "tarefa", "exemplo_de_redação"}
+            assert "Não use números" in data["tarefa"]
             if invalid_wording:
-                return f"A condição anterior segue fora do limite e vou fechar outra à vista via {method}."
+                return "a condição anterior segue fora do limite e vou fechar outra."
             return resume
         return "pratico"
 
@@ -375,12 +384,12 @@ def test_fastcollect_resume_discount_after_ack(
         key, model, optimize=True
     )
     rejected = turn(f"41% à vista via {method}").content
-    assert (rejected == refusal) is not invalid_wording
+    assert (rejected == f"No {label} à vista, {refusal}") is not invalid_wording
     assert "41%" in rejected and "40%" in rejected
     before = SessionStore().read(key).get("pending_payment_quote")
     for answer in ("Aceito", "Tudo bem"):
         continued = turn(answer).content
-        assert (continued == resume) is not invalid_wording
+        assert (continued == f"No {label} à vista, {resume}") is not invalid_wording
         assert method in continued.casefold()
         assert SessionStore().read(key).get("pending_payment_quote") == before
         assert_no_financial_action(key)

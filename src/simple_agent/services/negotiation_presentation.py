@@ -49,7 +49,7 @@ def choose_style(context: dict, text: str, stage: str, *, allowed) -> str | None
     return reply.strip() if isinstance(reply, str) else None
 
 
-def _generate(context, instruction, data, *, max_tokens):
+def _generate(context, instruction, data, *, max_tokens, timeout=2):
     route, _ = routes_for_context(context)
     model = route["model"].model_copy(
         update={"disable_streaming": True, "streaming": False}
@@ -62,7 +62,7 @@ def _generate(context, instruction, data, *, max_tokens):
         # LangGraph otherwise publishes callbacks from nested calls in the SSE stream.
         config={"tags": ["nostream"]},
         max_tokens=max_tokens,
-        timeout=2,
+        timeout=timeout,
     ).content
 
 
@@ -111,30 +111,46 @@ def compose_discount(runtime, session, body, method, *, refused=False):
     started = perf_counter()
     outcome = "invalid_wording"
     stage = "discount_refusal" if refused else "discount_resume"
+    numbers = r"\d+(?:[.,]\d+)?%?"
+    expected = re.findall(numbers, body)
+    facts = {"etapa": stage}
+    if refused:
+        if len(expected) != 2:
+            return body
+        limit, requested = expected
+        facts.update(teto=limit, pedido=requested)
+        task = (
+            "Escreva em suas palavras apenas a relação entre o desconto pedido e "
+            "o limite da política. Use os valores exatos dos campos pedido e teto."
+        )
+        example = "os 45% que você pediu ficam acima do limite de 35%."
+    else:
+        task = (
+            "Escreva em suas palavras que podemos avaliar outra condição dentro "
+            "do limite. Use a palavra limite. Não use números nem percentuais."
+        )
+        example = "podemos buscar uma alternativa dentro do limite permitido."
     try:
         wording = _generate(
             runtime.context,
-            "Redija uma frase curta e natural, em português brasileiro, para Sophia. "
-            "Na recusa, explique que o percentual pedido está acima do teto, usando "
-            "os dois percentuais exatos e indique o teto com 'limite', 'teto' ou 'até'. "
-            "Na retomada, reconheça "
-            "a intenção de continuar e diga que a condição anterior segue indisponível "
-            "e que dá para avaliar outra no mesmo meio. Use o meio e indique que é à vista. "
-            "Não ofereça desconto, não peça novo percentual, não repita a pergunta sobre "
-            "o meio e não diga que houve confirmação, proposta, exceção ou pagamento. "
-            "Evite frases com 'mas' ou 'porém'. Responda só com o texto.",
-            {"etapa": stage, "fatos": body, "meio": method},
+            "Escreva uma única oração curta em português do Brasil. "
+            "Comece com letra minúscula. Sem saudação, método, modalidade, "
+            "nome, pergunta, promessa ou concessão.",
+            {
+                **facts,
+                "tarefa": task + " Entregue somente a oração, sem introdução.",
+                "exemplo_de_redação": example,
+            },
             max_tokens=120,
+            timeout=3,
         )
         if isinstance(wording, str):
             wording = wording.strip()
             normalized = wording.casefold().replace(" %", "%")
-            numbers = r"\d+(?:[.,]\d+)?%?"
-            expected = re.findall(numbers, body)
             words = set(re.findall(r"\w+", normalized))
             ceiling = (
                 re.search(
-                    rf"\b(?:limite|teto|até)\b[^.!?\d]{{0,35}}{re.escape(expected[0])}",
+                    rf"\b(?:limite|teto|até|máximo)\b[^.!?\d]{{0,35}}{re.escape(expected[0])}",
                     normalized,
                 )
                 if refused and len(expected) == 2
@@ -143,29 +159,67 @@ def compose_discount(runtime, session, body, method, *, refused=False):
             unsafe = (
                 "acordo confirmado aprovado emitido parcelado parcelas simulação código "
                 "reais cpf senha link protocolo exceção liberar libero conceder concedo "
-                "emitir fechar fechado formalizar registrei garanto mas porém contudo embora"
+                "emitir fechar fechado formalizar registrei garanto mas porém contudo embora sophia"
             ).split()
             if (
                 0 < len(wording) <= 360
                 and sorted(re.findall(numbers, normalized)) == sorted(expected)
-                and {method, "vista"} <= words
-                and ({"pix", "boleto"} - {method}).isdisjoint(words)
-                and words.isdisjoint(unsafe)
+                and words.isdisjoint([*unsafe, "pix", "boleto", "vista"])
                 and "?" not in wording
                 and "r$" not in normalized
                 and "mesmo assim" not in normalized
                 and not re.search(r"[.!]\s+\S", wording)
                 and not re.search(
-                    r"\bnão\s+(?:ultrapassa|excede|fica acima)\b", normalized
+                    r"\bnão\s+(?:\w+\s+){0,2}(?:ultrapass\w*|exced\w*|super\w*|pass\w*|fic\w*\s+acima)\b",
+                    normalized,
                 )
                 and (
                     not refused
-                    or (ceiling and {"acima", "ultrapassa", "excede"} & words)
+                    or (
+                        ceiling
+                        and {
+                            "acima",
+                            "ultrapassa",
+                            "ultrapassam",
+                            "excede",
+                            "excedem",
+                            "supera",
+                            "superam",
+                            "passa",
+                            "passam",
+                        }
+                        & words
+                    )
                 )
-                and (refused or {"outra", "limite"} <= words or "indisponível" in words)
+                and (
+                    refused
+                    or (
+                        (
+                            {"limite", "teto"} & words
+                            or (
+                                "margem" in words
+                                and {"autorizada", "disponível"} & words
+                            )
+                        )
+                        and {
+                            "outra",
+                            "outras",
+                            "nova",
+                            "novas",
+                            "alternativa",
+                            "alternativas",
+                            "opção",
+                            "opções",
+                            "diferente",
+                            "diferentes",
+                        }
+                        & words
+                    )
+                )
             ):
                 outcome = "applied"
-                return wording
+                payment = "Pix" if method == "pix" else method
+                return f"No {payment} à vista, {wording[0].lower()}{wording[1:]}"
     except Exception as exc:
         outcome = type(exc).__name__
     finally:

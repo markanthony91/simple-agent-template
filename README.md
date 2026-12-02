@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.20)
+# Agent Runtime — OKF simulator (0.22.21)
+
+## 0.22.21 — redação da recusa e da retomada FastCollect
+
+Cada chamada de redação recebe somente os fatos e a instrução da etapa atual.
+A recusa recebe o teto e o percentual solicitado. A retomada segue sem dados
+numéricos. O Runtime insere o meio e a modalidade que a sessão já validou.
 
 ## 0.22.20 — retomada de desconto após recusa
 
