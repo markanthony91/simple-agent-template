@@ -10,6 +10,8 @@ o Runtime informa que esse vencimento não pode ser confirmado e mantém o
 parcelamento em consulta até o cliente aceitar explicitamente o vencimento padrão.
 Quando a política oferece mais de um meio de parcelamento, a quantidade escolhida
 fica vinculada à pergunta sobre o meio. A resposta com o meio retoma essa quantidade.
+O Runtime reconhece as quantidades de um a dez por extenso e confere a quantidade
+contra o limite da política. Para uma vez, oferece consultar o pagamento à vista.
 
 ## 0.22.12 — parcelamento no chat da UseDigi
 

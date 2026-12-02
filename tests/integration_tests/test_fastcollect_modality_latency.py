@@ -69,6 +69,9 @@ payment:
 MULTI_METHOD_POLICY = POLICY.replace(
     "installment: [boleto]", "installment: [pix, boleto]"
 )
+TEN_PAYMENT_POLICY = MULTI_METHOD_POLICY.replace(
+    "max_installments: 4", "max_installments: 10"
+).replace("max_installments: 2}", "max_installments: 10}")
 TWO_PAYMENT_CHOICES = [
     "2x",
     "2 x",
@@ -422,6 +425,72 @@ def test_fastcollect_revalidates_the_policy_after_asking_for_the_method(setup):
         state["snapshot_id"] = "portfolio-5-new"
     assert turn("Pix").content == "Fluxo normal"
     assert model.calls == 1
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize(
+    "count,word",
+    list(
+        enumerate(
+            (
+                "uma",
+                "duas",
+                "três",
+                "quatro",
+                "cinco",
+                "seis",
+                "sete",
+                "oito",
+                "nove",
+                "dez",
+            ),
+            start=1,
+        )
+    ),
+)
+@pytest.mark.parametrize("form", ("digit", "short", "numeric", "written", "payments"))
+@pytest.mark.parametrize(
+    "days,limit,policy",
+    ((60, 2, POLICY), (121, 4, POLICY), (60, 10, TEN_PAYMENT_POLICY)),
+    ids=("limit-2", "limit-4", "limit-10-multiple-methods"),
+)
+def test_fastcollect_counts_from_one_to_ten_follow_policy(
+    setup, count, word, form, days, limit, policy
+):
+    unit = "vez" if count == 1 else "vezes"
+    payment_count = {1: "um", 2: "dois"}.get(count, word)
+    phrase = {
+        "digit": str(count),
+        "short": f"{count}x",
+        "numeric": f"{count} {unit}",
+        "written": f"{word} {unit}",
+        "payments": f"{payment_count} pagamento" + ("s" if count > 1 else ""),
+    }[form]
+    key = "counts"
+    model = CountingModel(responses=[say("unexpected model call")])
+    turn = setup(days=days, policy=policy)(key, model, optimize=True)
+    assert f"até {limit} pagamentos" in turn("quero parcelar").content
+    reply = turn(phrase)
+    if count == 1:
+        assert "O parcelamento começa em 2 pagamentos." in reply.content
+        assert "à vista" in reply.content
+    elif count > limit:
+        assert f"até {limit} pagamentos" in reply.content
+    else:
+        if limit == 10:
+            assert (
+                reply.content == f"Para {count} pagamentos, você prefere Pix ou Boleto?"
+            )
+            assert reply.additional_kwargs["fastcollect_installment_count"] == count
+            assert_no_financial_action(key)
+            reply = turn("boleto")
+        assert f"Em {count} pagamentos via boleto" in reply.content
+        terms = reply.additional_kwargs["fastcollect_entry_terms"]
+        assert terms["installments"] == count
+        assert terms["minimum_down_payment_amount"] == "50.00"
+
+    assert model.calls == 0
+    assert "pending_payment_quote" not in SessionStore().read(key)
     assert_no_financial_action(key)
 
 

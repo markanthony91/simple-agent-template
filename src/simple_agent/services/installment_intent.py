@@ -6,6 +6,8 @@ from typing import Literal
 
 
 _NUMBERS = {
+    "um": 1,
+    "uma": 1,
     "dois": 2,
     "duas": 2,
     "tres": 3,

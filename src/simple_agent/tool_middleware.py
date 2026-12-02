@@ -665,6 +665,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             and not read_only_choice
         ):
             return self._modality_message(INSTALLMENT_DATE_REPLY, metadata)
+        if request.kind == "choose" and request.counts == (1,) and not date_pending:
+            return self._modality_message(
+                "O parcelamento começa em 2 pagamentos. "
+                "Você quer consultar o pagamento à vista ou simular em mais vezes?",
+                metadata,
+            )
         if request.method and request.method not in methods:
             allowed = " ou ".join(METHOD_LABELS[method] for method in methods)
             return self._modality_message(
