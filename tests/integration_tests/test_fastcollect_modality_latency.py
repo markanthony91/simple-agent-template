@@ -46,6 +46,26 @@ payment:
 ---
 # Política sintética
 """
+USEDIGI_BRANCH = "INSTITUTIONS/carteira/PRODUTO"
+USEDIGI_POLICY_PATH = f"{USEDIGI_BRANCH}/politicas/regra.md"
+USEDIGI_POLICY = """---
+type: Policy
+status: published
+policy_role: canonical
+institution: Carteira
+product: Produto
+negotiation:
+  payment_types: [cash, installment]
+  max_installments: 3
+  max_discount_percentage: "0"
+  offer_discount_percentage: "0"
+payment:
+  methods: [pix, boleto]
+  methods_by_payment_type: {cash: [pix], installment: [boleto]}
+  delivery_channels: [email]
+---
+# Política sintética de consignado
+"""
 
 
 class DelayedModel(CountingModel):
@@ -64,9 +84,22 @@ def setup(isolated, monkeypatch):
     monkeypatch.setenv("OSS_RUNTIME_WORKER_ONLY", "false")
     for name in ("PORTFOLIO_OKF_SERVICE_URL", "PORTFOLIO_OKF_SERVICE_TOKEN"):
         monkeypatch.delenv(name, raising=False)
-    snapshot = "portfolio-5-synthetic"
 
-    def seed(*, scope=5, days=30, verified=True, policy=POLICY, alternate_policy=None):
+    def seed(
+        *,
+        scope=5,
+        days=30,
+        verified=True,
+        policy=POLICY,
+        alternate_policy=None,
+        amount="1200.00",
+        form=True,
+    ):
+        snapshot = f"portfolio-{scope}-synthetic"
+        branch = USEDIGI_BRANCH if scope == 2 else BRANCH
+        policy_path = USEDIGI_POLICY_PATH if scope == 2 else POLICY_PATH
+        if scope == 2:
+            monkeypatch.setenv("OKF_RAW_PILOT_SCOPE_ID", "2")
         fixture = {
             **DEFAULT_FIXTURE,
             "company": "laboratorio",
@@ -74,29 +107,28 @@ def setup(isolated, monkeypatch):
             "product": "Produto",
             "debt": {
                 **DEFAULT_FIXTURE["debt"],
-                "current_amount": "1200.00",
+                "current_amount": amount,
                 "days_overdue": days,
             },
         }
         SimulatorStore.for_portfolio(scope).save(fixture)
         files = {
             "index.md": "# Laboratório",
-            f"{BRANCH}/index.md": "# Produto",
-            f"{BRANCH}/politicas/index.md": "# Políticas",
-            POLICY_PATH: policy,
+            f"{branch}/index.md": "# Produto",
+            f"{branch}/politicas/index.md": "# Políticas",
+            policy_path: policy,
         }
         if alternate_policy is not None:
-            files[f"{BRANCH}/outra.md"] = alternate_policy
+            files[f"{branch}/outra.md"] = alternate_policy
         isolated.cache_portfolio_bundle(snapshot, files)
 
         def run(key, model, *, optimize):
             store = SessionStore()
             store.ensure_portfolio(key, scope, "synthetic", snapshot_id=snapshot)
             with store.transaction(key) as session:
-                session.update(
-                    identity_verified=verified,
-                    name_context={"provided": True, "source": "form"},
-                )
+                session["identity_verified"] = verified
+                if form:
+                    session["name_context"] = {"provided": True, "source": "form"}
             graph = create_agent(
                 model=model,
                 tools=[okf_index, okf_read, generate_payment_offer],
@@ -125,6 +157,71 @@ def setup(isolated, monkeypatch):
         return run
 
     return seed
+
+
+@pytest.mark.parametrize(
+    "split,message,quantity,schedule",
+    [
+        (False, "Quero simular em 2 vezes no boleto.", 2, ["625.00", "625.00"]),
+        (True, "Pode ser em duas vezes.", 2, ["625.00", "625.00"]),
+        (
+            False,
+            "Pode simular em 3 vezes no boleto?",
+            3,
+            ["416.67", "416.67", "416.66"],
+        ),
+    ],
+)
+def test_usedigi_resolves_the_policy_before_simulation(
+    setup, split, message, quantity, schedule
+):
+    run = setup(scope=2, days=90, policy=USEDIGI_POLICY, amount="1250.00")
+    model_simulation = use(
+        "generate_payment_offer",
+        payment_type="installment",
+        method="boleto",
+        installments=quantity,
+        policy_path=USEDIGI_POLICY_PATH,
+    )
+    lookup = [
+        use("okf_index", directory=USEDIGI_BRANCH),
+        use("okf_read", path=USEDIGI_POLICY_PATH),
+    ]
+    original = CountingModel(
+        responses=[
+            *lookup,
+            *([say("Em quantos pagamentos você quer seguir?")] if split else []),
+            model_simulation,
+        ]
+    )
+    baseline = run("baseline-usedigi", original, optimize=False)
+    if split:
+        baseline("Quero parcelar")
+    original_quote = baseline(message).content
+    assert original.calls == (4 if split else 3)
+    assert_no_financial_action("baseline-usedigi")
+
+    candidate = CountingModel(responses=[say("Chamada inesperada")])
+    fast = run("candidate-usedigi", candidate, optimize=True)
+    if split:
+        assert "via boleto, em até 3 pagamentos" in fast("Quero parcelar").content
+        assert_no_financial_action("candidate-usedigi")
+    assert fast(message).content == original_quote
+    assert "confirme esta proposta" in original_quote
+    assert_no_financial_action("candidate-usedigi")
+    accepted = fast("Aceito").content
+    assert "DUMMY-BOLETO-" in accepted
+    state = SessionStore().read("candidate-usedigi")
+    payment = next(iter(state["payments"].values()))
+    agreement = next(iter(state["agreements"].values()))
+    assert payment["is_simulation"]
+    assert agreement["installment_schedule"] == schedule
+    assert [len(state[k]) for k in ("agreements", "payments", "deliveries")] == [
+        1,
+        1,
+        0,
+    ]
+    assert candidate.calls == 0
 
 
 @pytest.mark.parametrize(
@@ -192,6 +289,12 @@ def test_modality_and_next_choice_skip_the_model(
     "options,choice",
     [
         ({"verified": False}, "Quero parcelar"),
+        ({"scope": 2, "policy": USEDIGI_POLICY, "verified": False}, "Quero parcelar"),
+        ({"scope": 2, "policy": USEDIGI_POLICY, "form": False}, "Quero parcelar"),
+        (
+            {"scope": 2, "policy": USEDIGI_POLICY},
+            "Quero simular em 4 vezes no boleto.",
+        ),
         ({"scope": 7}, "Quero parcelar"),
         ({"alternate_policy": POLICY}, "Quero parcelar"),
         (

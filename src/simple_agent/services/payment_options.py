@@ -19,7 +19,12 @@ def payment_options(session, payment_type):
     from simple_agent.tools.okf_tools import scoped_service
 
     snapshot = session.get("snapshot_id")
-    if not isinstance(snapshot, str) or not snapshot.startswith("portfolio-5-"):
+    scope = session.get("portfolio_scope_id")
+    if (
+        scope not in {2, 5}
+        or not isinstance(snapshot, str)
+        or not snapshot.startswith(f"portfolio-{scope}-")
+    ):
         return None
     try:
         directory = customer_knowledge(session).get("okf_directory")

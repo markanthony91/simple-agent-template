@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.11)
+# Agent Runtime — OKF simulator (0.22.12)
+
+## 0.22.12 — parcelamento no chat da UseDigi
+
+Após a identificação na conversa iniciada pelo formulário, pedidos claros de
+parcelamento usam a política da release fixada na sessão. A cotação é gerada
+pela ferramenta de pagamento. “Aceito” continua vinculado à cotação exibida.
 
 ## 0.22.11 — texto de confirmação da UseDigi
 
