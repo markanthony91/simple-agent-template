@@ -212,7 +212,7 @@ def generate_offer(
                 installments,
                 discount_percentage,
                 policy_path,
-                runtime,
+                latest_user_message(runtime),
             )
         )
 
@@ -223,7 +223,7 @@ def _generate_offer(
     installments: int,
     discount_percentage: str,
     policy_path: str,
-    runtime: ToolRuntime,
+    source_message: tuple[str, str],
     down_payment_amount: str = "0",
 ) -> dict:
     if not state["identity_verified"]:
@@ -237,7 +237,7 @@ def _generate_offer(
         )
     except (ValueError, ArithmeticError) as exc:
         return {"available": False, "reason": str(exc)}
-    message_id, user_text = latest_user_message(runtime)
+    message_id, user_text = source_message
     entry = money(down_payment_amount)
     key = hashlib.sha256(
         json.dumps(

@@ -1,4 +1,13 @@
-# Agent Runtime — OKF simulator (0.22.12)
+# Agent Runtime — OKF simulator (0.22.13)
+
+## 0.22.13 — escolhas e comparação de parcelamento no FastCollect
+
+No chat de homologação do escopo 5, após a identificação, o Runtime reconhece
+formas curtas de escolher parcelas e pede a quantidade quando a resposta é
+ambígua. O comparativo calcula as opções válidas pela política fixada na sessão,
+sem selecionar uma proposta. Se o cliente condicionar a negociação a uma data,
+o Runtime informa que esse vencimento não pode ser confirmado e mantém o
+parcelamento em consulta até o cliente aceitar explicitamente o vencimento padrão.
 
 ## 0.22.12 — parcelamento no chat da UseDigi
 
