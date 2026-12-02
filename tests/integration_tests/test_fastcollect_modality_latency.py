@@ -9,6 +9,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
+from simple_agent.services import negotiation_presentation
 from simple_agent.services.session_store import SessionStore
 from simple_agent.services.simulator_store import DEFAULT_FIXTURE, SimulatorStore
 from simple_agent.tool_middleware import (
@@ -338,6 +339,57 @@ def test_fastcollect_discount_refusal_keeps_the_same_method(setup, select_first)
     assert_no_financial_action(key)
     assert "R$ 960,00" in turn("20%").content
     assert_no_financial_action(key)
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize("method,single_method", [("pix", True), ("boleto", False)])
+@pytest.mark.parametrize("invalid_wording", [False, True])
+def test_fastcollect_resume_discount_after_ack(
+    setup, monkeypatch, method, single_method, invalid_wording
+):
+    if single_method:
+        policy = PRINCIPAL_DEMO_POLICY.replace("cash: [pix, boleto]", "cash: [pix]")
+    else:
+        policy = PRINCIPAL_DEMO_POLICY
+    refusal = f"No {method} à vista, 41% ultrapassa o teto de 40%."
+    resume = f"Dá para rever outra condição no {method} à vista dentro do limite."
+    stages = []
+
+    def generate(context, instruction, data, *, max_tokens):
+        stage = data["etapa"]
+        stages.append(stage)
+        if stage == "discount_refusal":
+            if invalid_wording:
+                return refusal.rstrip(".") + ", mas consigo dar esse desconto."
+            return refusal
+        if stage == "discount_resume":
+            if invalid_wording:
+                return f"A condição anterior segue fora do limite e vou fechar outra à vista via {method}."
+            return resume
+        return "pratico"
+
+    monkeypatch.setattr(negotiation_presentation, "_generate", generate)
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "discount-resume"
+    turn = setup(days=60, policy=policy, principal_demo=True, conversation_pilot=True)(
+        key, model, optimize=True
+    )
+    rejected = turn(f"41% à vista via {method}").content
+    assert (rejected == refusal) is not invalid_wording
+    assert "41%" in rejected and "40%" in rejected
+    before = SessionStore().read(key).get("pending_payment_quote")
+    for answer in ("Aceito", "Tudo bem"):
+        continued = turn(answer).content
+        assert (continued == resume) is not invalid_wording
+        assert method in continued.casefold()
+        assert SessionStore().read(key).get("pending_payment_quote") == before
+        assert_no_financial_action(key)
+    quote = turn("20%").content
+    assert method in quote.casefold()
+    assert "R$ 960,00" in quote and "R$ 240,00" in quote
+    assert_no_financial_action(key)
+    assert f"DUMMY-{method.upper()}-" in turn("Aceito").content
+    assert stages[:3] == ["discount_refusal", "discount_resume", "discount_resume"]
     assert model.calls == 0
 
 
