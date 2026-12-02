@@ -232,6 +232,7 @@ class PostgresSessionStore:
                 fixture = simulator.load()
                 fixture.pop("_runtime", None)
                 fixture.pop("identity_validated", None)
+                demo_principal = fixture.pop("fastcollect_demo_principal_balance", None)
                 if demo_profile is not None:
                     fixture["full_name"] = demo_profile["full_name"]
                     if demo_profile.get("cpf"):
@@ -240,20 +241,17 @@ class PostgresSessionStore:
                         fixture["phone"] = demo_profile["phone"]
                     debt = fixture["debt"]
                     amount = demo_profile["current_amount"]
-                    principal = debt.get("principal_balance")
+                    debt.pop("principal_balance", None)
                     if (
                         authenticated_fastcollect_demo
                         and scope_id == 5
                         and name_provided
                         and demo_profile.get("cpf") == FASTCOLLECT_DEMO_CPF
-                        and principal is not None
-                        and Decimal(principal)
-                        == Decimal(debt["current_amount"])
-                        == Decimal(amount)
+                        and demo_principal is not None
+                        and Decimal(demo_principal) == Decimal(amount)
                     ):
+                        debt["principal_balance"] = demo_principal
                         state["fastcollect_principal_demo"] = True
-                    else:
-                        debt.pop("principal_balance", None)
                     debt["current_amount"] = amount
                     debt["original_amount"] = amount
                     fixture["debt"]["days_overdue"] = demo_profile["days_overdue"]

@@ -246,11 +246,7 @@ def test_only_the_authenticated_fastcollect_demo_keeps_a_matching_principal(
         exists=lambda: True,
         load=lambda: {
             **DEFAULT_FIXTURE,
-            "debt": {
-                **DEFAULT_FIXTURE["debt"],
-                "current_amount": "1200.00",
-                "principal_balance": "1200.00",
-            },
+            "fastcollect_demo_principal_balance": "1200.00",
         },
     )
     monkeypatch.setenv("SESSION_DATABASE_URL", "postgresql://synthetic")
@@ -281,6 +277,7 @@ def test_only_the_authenticated_fastcollect_demo_keeps_a_matching_principal(
     assert state.get("fastcollect_principal_demo", False) is expected
     principal = state["fixture"]["debt"].get("principal_balance")
     assert principal == ("1200.00" if expected else None)
+    assert "fastcollect_demo_principal_balance" not in state["fixture"]
 
 
 def test_concurrent_first_sessions_share_one_connection_pool(monkeypatch):
