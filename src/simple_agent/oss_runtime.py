@@ -315,7 +315,9 @@ def _setup():
     if replica_storage.worker_only():
         # Only the volume owner migrates. Waking during a campaign must not take DDL locks.
         with _dedicated_db() as db:
-            db.execute("SELECT write_seq,legacy_order_id FROM langgraph.checkpoints LIMIT 0")
+            db.execute(
+                "SELECT write_seq,legacy_order_id FROM langgraph.checkpoints LIMIT 0"
+            )
             db.execute(
                 "SELECT admission_seq,queue_channel,executor_service FROM langgraph.oss_runs LIMIT 0"
             )
@@ -775,6 +777,7 @@ async def thread_create(request):
                             ),
                             name_provided=metadata.get("name_provided_before_chat")
                             is True,
+                            authenticated_fastcollect_demo=allow_fastcollect_cpf,
                         )
                     except (ValueError, OSError, KeyError):
                         return _response({"detail": "demo_fixture_unavailable"}, 503)
@@ -794,6 +797,7 @@ async def thread_create(request):
                 snapshot_id=snapshot_id,
                 demo_profile=profile.model_dump(mode="json", exclude_none=True),
                 name_provided=metadata.get("name_provided_before_chat") is True,
+                authenticated_fastcollect_demo=allow_fastcollect_cpf,
             )
         except (ValueError, OSError, KeyError):
             return _response({"detail": "demo_fixture_unavailable"}, 503)

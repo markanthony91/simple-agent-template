@@ -119,6 +119,72 @@ def fastcollect_web_demo(session: dict) -> bool:
     }
 
 
+def cash_discount_request(text: str) -> dict | None:
+    """Read a single explicit percentage from a request, never from model text."""
+    request = re.fullmatch(
+        r"(?:(?P<preface>se eu pagar [àa] vista)"
+        r"(?: (?:no|via|por) (?P<preface_method>pix|boleto))?, )?"
+        r"(?:(?:quero(?: pagar)?|posso(?: pagar)?|consigo|tenho|tem|pode simular) )?"
+        r"(?:(?P<cash_prefix>[àa] vista)(?: com)? )?(?:desconto de )?"
+        r"(?P<percent>[0-9]{1,3}(?:[,.][0-9]{1,2})?) ?%(?: de desconto)?"
+        r"(?P<cash_suffix> [àa] vista)?"
+        r"(?: (?:no|via|por) (?P<method>pix|boleto))?[.!?]?"
+        r"(?: s[oó] quero consultar a condi[çc][ãa]o por enquanto[.!]?)?",
+        text,
+    )
+    if not request:
+        return None
+    method = request["method"] or request["preface_method"]
+    if request["preface_method"] and request["preface_method"] != method:
+        return None
+    return {
+        "cash": bool(
+            request["preface"] or request["cash_prefix"] or request["cash_suffix"]
+        ),
+        "method": method,
+        "percent": request["percent"].replace(",", "."),
+    }
+
+
+def cash_method_choice(text: str) -> str | None:
+    match = re.fullmatch(
+        r"(?:(?:prefiro|quero|pode ser) )?(?:(?:no|via) )?(pix|boleto)[.!]?", text
+    )
+    return match[1] if match else None
+
+
+def demo_cash_discount_authorized(
+    messages, pending, percent: Decimal, method: str
+) -> bool:
+    """A model may only forward a requested percentage or replay an accepted quote."""
+    history = iter(reversed(messages))
+    human = next((message for message in history if message.type == "human"), None)
+    if human is None:
+        return False
+    previous = next((message for message in history if message.type == "ai"), None)
+    context = previous.additional_kwargs if previous is not None else {}
+    text = reply_text(human.content)
+    cash = context.get("payment_modality", {}).get("payment_type") == "cash"
+    if request := cash_discount_request(text):
+        if cash or request["cash"]:
+            return Decimal(request["percent"]) == percent and request["method"] in (
+                None,
+                method,
+            )
+    requested = context.get("cash_requested_discount")
+    if requested is not None and cash and cash_method_choice(text) == method:
+        return Decimal(requested) == percent
+    if (
+        not pending
+        or pending["method"] != method
+        or pending.get("requested_discount") is None
+    ):
+        return False
+    return Decimal(pending["requested_discount"]) == percent and confirmed_quote(
+        messages, human.id, pending, natural=True, scope_id=5
+    )
+
+
 def entry_demo_acceptance(text: str) -> bool:
     return bool(
         re.fullmatch(

@@ -6,6 +6,7 @@ import copy
 import os
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from functools import lru_cache
 from threading import Lock
 from typing import Iterator
@@ -18,6 +19,7 @@ from simple_agent.services.boleto_store import second_copy_result
 from simple_agent.services.session_store import validate_thread_id
 from simple_agent.services.simulator_store import SimulatorStore
 from simple_agent.services.simulator_schema import normalize_fixture
+from simple_agent.services.identity_policy import FASTCOLLECT_DEMO_CPF
 from simple_agent.tool_timing import timed_phase
 
 
@@ -207,6 +209,7 @@ class PostgresSessionStore:
         snapshot_id: str | None = "",
         demo_profile: dict | None = None,
         name_provided: bool = False,
+        authenticated_fastcollect_demo: bool = False,
     ) -> bool:
         """Pin a Playground session without falling back to the global fixture."""
         key = validate_thread_id(key)
@@ -235,10 +238,24 @@ class PostgresSessionStore:
                         fixture["cpf"] = demo_profile["cpf"]
                     if demo_profile.get("phone"):
                         fixture["phone"] = demo_profile["phone"]
-                    fixture["debt"]["current_amount"] = demo_profile["current_amount"]
-                    fixture["debt"]["original_amount"] = demo_profile["current_amount"]
-                    # A form-provided balance cannot reuse the simulator's principal.
-                    fixture["debt"].pop("principal_balance", None)
+                    debt = fixture["debt"]
+                    amount = demo_profile["current_amount"]
+                    principal = debt.get("principal_balance")
+                    if (
+                        authenticated_fastcollect_demo
+                        and scope_id == 5
+                        and name_provided
+                        and demo_profile.get("cpf") == FASTCOLLECT_DEMO_CPF
+                        and principal is not None
+                        and Decimal(principal)
+                        == Decimal(debt["current_amount"])
+                        == Decimal(amount)
+                    ):
+                        state["fastcollect_principal_demo"] = True
+                    else:
+                        debt.pop("principal_balance", None)
+                    debt["current_amount"] = amount
+                    debt["original_amount"] = amount
                     fixture["debt"]["days_overdue"] = demo_profile["days_overdue"]
                     fixture["debt"]["due_date"] = (
                         datetime.now(timezone.utc).date()

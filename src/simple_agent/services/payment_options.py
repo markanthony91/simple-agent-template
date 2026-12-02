@@ -20,7 +20,7 @@ INSTALLMENT_DATE_REPLY = (
 )
 
 
-def payment_options(session, payment_type):
+def payment_options(session, payment_type, *, allow_single_cash_method=False):
     from simple_agent.tools.okf_tools import scoped_service
 
     snapshot = session.get("snapshot_id")
@@ -69,7 +69,11 @@ def payment_options(session, payment_type):
             if (
                 not isinstance(methods, list)
                 or not methods
-                or (payment_type == "cash" and len(methods) < 2)
+                or (
+                    payment_type == "cash"
+                    and len(methods) < 2
+                    and not allow_single_cash_method
+                )
                 or len(set(methods)) != len(methods)
                 or not all(method in METHOD_LABELS for method in methods)
             ):

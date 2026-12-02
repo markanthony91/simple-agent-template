@@ -152,6 +152,7 @@ def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
         assert len(inserts) == len(pinned) == 1
         assert pinned[0][0][1:] == (int(assistant_scope), "demo")
         assert pinned[0][1]["demo_profile"]["cpf"] == cpf
+        assert pinned[0][1]["authenticated_fastcollect_demo"] == (cpf == "12345678901")
     else:
         assert not inserts and not pinned
         assert response.json()["detail"] in {
