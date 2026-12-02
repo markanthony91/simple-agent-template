@@ -343,6 +343,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                             if properties.get("cash_discount_inquiry")
                             else "options"
                         ),
+                        previous=negotiation_presentation.previous_style(messages),
                     )
                     if style:
                         properties["negotiation_style"] = style
@@ -956,7 +957,14 @@ class DirectReplyMiddleware(AgentMiddleware):
                 quote_metadata["payment_quote_id"] = offer["offer_id"]
                 if not declines:
                     reply, style = negotiation_presentation.compose(
-                        runtime, session, last_text, reply, stage="quote"
+                        runtime,
+                        session,
+                        last_text,
+                        reply,
+                        stage="quote",
+                        previous=negotiation_presentation.previous_style(
+                            state.get("messages", [])
+                        ),
                     )
                     if style:
                         quote_metadata["negotiation_style"] = style

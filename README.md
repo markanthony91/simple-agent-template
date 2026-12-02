@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.17)
+# Agent Runtime — OKF simulator (0.22.18)
+
+## 0.22.18 — variação de abertura na negociação FastCollect
+
+O piloto exclui a abertura usada na resposta anterior da negociação. Se o
+modelo repetir essa opção, a resposta validada segue sem uma abertura extra.
+Os valores e o aceite continuam vinculados à mesma cotação.
 
 ## 0.22.17 — piloto de conversa na negociação FastCollect
 

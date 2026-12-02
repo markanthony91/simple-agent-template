@@ -19,7 +19,7 @@ setup = baseline.setup
 
 
 def test_rogerio_presentation_keeps_discount_and_exact_acceptance(setup, monkeypatch):
-    choose_style = Mock(return_value="orientar")
+    choose_style = Mock(side_effect=["acolher", "pratico", "orientar", "acolher"])
     monkeypatch.setattr(negotiation_presentation, "choose_style", choose_style)
     model = CountingModel(responses=[say("unexpected model call")])
     key = "conversation-pilot-rogerio"
@@ -41,7 +41,8 @@ def test_rogerio_presentation_keeps_discount_and_exact_acceptance(setup, monkeyp
     assert_no_financial_action(key)
 
     quoted = turn("20%")
-    assert quoted.additional_kwargs["negotiation_style"] == "orientar"
+    assert quoted.additional_kwargs["negotiation_style"] == "acolher"
+    assert "orientar" not in choose_style.call_args.kwargs["allowed"]
     assert "R$ 960,00" in quoted.content and "R$ 240,00" in quoted.content
     assert "DUMMY-" not in quoted.content
     assert_no_financial_action(key)
@@ -79,6 +80,27 @@ def test_rogerio_presentation_keeps_discount_and_exact_acceptance(setup, monkeyp
     assert not state["deliveries"]
     assert next(iter(state["agreements"].values()))["negotiated_amount"] == "960.00"
     assert choose_style.call_count >= 2
+    assert model.calls == 0
+
+
+def test_repeated_style_returns_only_the_validated_reply(setup, monkeypatch):
+    choose_style = Mock(return_value="pratico")
+    monkeypatch.setattr(negotiation_presentation, "choose_style", choose_style)
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "conversation-pilot-repetition"
+    turn = setup(
+        days=60,
+        policy=baseline.PRINCIPAL_DEMO_POLICY,
+        principal_demo=True,
+        conversation_pilot=True,
+    )(key, model, optimize=True)
+    assert turn("Quero a vista").content.startswith("Certo.")
+    reply = turn("Boleto")
+    assert "pratico" not in choose_style.call_args.kwargs["allowed"]
+    assert "negotiation_style" not in reply.additional_kwargs
+    assert reply.content.startswith("Nesta simulação")
+    assert "R$ 1.200,00" in reply.content
+    assert_no_financial_action(key)
     assert model.calls == 0
 
 
