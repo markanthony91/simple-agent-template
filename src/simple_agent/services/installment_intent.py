@@ -18,13 +18,17 @@ _NUMBERS = {
     "dez": 10,
 }
 _NUMBER = r"(?:[1-9][0-9]{0,2}|" + "|".join(_NUMBERS) + ")"
-_UNIT = r"(?:x|vez(?:es)?|veiz|veses?|parcelas?|pagamentos?)"
+_UNIT = r"(?:x|×|vez(?:es)?|ve[iz]s|veiz|veses?|vzs?|parcelas?|pagamentos?)"
 _COUNT = rf"(?:em )?({_NUMBER})(?:\s*{_UNIT})?"
 _CHOICE = re.compile(
     rf"(?:(?:pode ser|pode se|pode|prefiro|quero(?: pagar| parcelar)?) )?"
     rf"(?:em )?(?P<count>{_NUMBER})\s*(?P<unit>{_UNIT})?"
     r"(?: (?:no|via|por|com) (?P<method>pix|boleto))?"
     r"(?: (?:da(?: pra)?|por favor))?"
+)
+_METHOD_CHOICE = re.compile(
+    r"(?:(?:prefiro|quero|pode ser) )?(?:(?:no|via|por|com) )?(pix|boleto)"
+    r"(?:[, ]+(?:por favor|pfv))?"
 )
 _COMPARE = re.compile(
     rf"(?:(?:quanto fica|compara|simula) )?{_COUNT} ou {_COUNT}"
@@ -52,7 +56,12 @@ def _count(value: str) -> int:
 
 
 def installment_intent(
-    text: str, *, awaiting_count: bool, installment_context: bool, date_pending: bool
+    text: str,
+    *,
+    awaiting_count: bool,
+    installment_context: bool,
+    date_pending: bool,
+    pending_count: int | None = None,
 ) -> InstallmentIntent | None:
     text = text.strip(" .!?")
     if date_pending and text in {"so os valores", "apenas os valores"}:
@@ -77,6 +86,20 @@ def installment_intent(
             return InstallmentIntent(
                 "choose", (_count(match["count"]),), match["method"]
             )
+    if pending_count is not None:
+        if method := _METHOD_CHOICE.fullmatch(text):
+            return InstallmentIntent("choose", (pending_count,), method[1])
+        if text in {
+            "sim",
+            "ok",
+            "aceito",
+            "pode seguir",
+            "tanto faz",
+            "qualquer um",
+            "pix ou boleto",
+            "boleto ou pix",
+        }:
+            return InstallmentIntent("choose", (pending_count,))
     if awaiting_count and text in {"sim", "ok", "aceito", "pode seguir", "quero"}:
         return InstallmentIntent("clarify")
     return None

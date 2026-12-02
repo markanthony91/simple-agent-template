@@ -66,6 +66,23 @@ payment:
 ---
 # Política sintética de consignado
 """
+MULTI_METHOD_POLICY = POLICY.replace(
+    "installment: [boleto]", "installment: [pix, boleto]"
+)
+TWO_PAYMENT_CHOICES = [
+    "2x",
+    "2 x",
+    "2×",
+    "duas vezes",
+    "2 vezes",
+    "em 2x",
+    "2 parcelas",
+    "2 vzs",
+    "2 veis",
+    "pode se em duas vese",
+    "duas parcela dá?",
+    "pode ser em duas vezes",
+]
 
 
 class DelayedModel(CountingModel):
@@ -334,7 +351,7 @@ def test_followup_requires_the_receipt_of_the_pinned_snapshot(setup):
 
 @pytest.mark.parametrize(
     "phrase",
-    ["2x", "pode se em duas vese", "duas parcela da?", "pode ser em duas vezes"],
+    TWO_PAYMENT_CHOICES,
 )
 def test_fastcollect_informal_choice_keeps_the_entry_step(setup, phrase):
     model = CountingModel(responses=[say("unexpected model call")])
@@ -348,6 +365,63 @@ def test_fastcollect_informal_choice_keeps_the_entry_step(setup, phrase):
     assert "entrada mínima é de R$ 50,00" in reply
     assert "2 pagamentos via boleto" in reply
     assert model.calls == 0
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize("quantity", TWO_PAYMENT_CHOICES)
+def test_fastcollect_remembers_the_count_while_asking_for_method(setup, quantity):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "choose-method"
+    turn = setup(days=60, policy=MULTI_METHOD_POLICY)(key, model, optimize=True)
+    turn("quero parcelar")
+    reply = turn(quantity)
+    assert reply.content == "Para 2 pagamentos, você prefere Pix ou Boleto?"
+    assert reply.additional_kwargs["fastcollect_installment_count"] == 2
+    assert turn("tanto faz").content == reply.content
+    assert_no_financial_action(key)
+
+    picked = turn("no boleto pfv")
+    assert "Em 2 pagamentos via boleto" in picked.content
+    assert "entrada mínima é de R$ 50,00" in picked.content
+    assert_no_financial_action(key)
+    assert model.calls == 0
+
+
+def test_fastcollect_uses_both_choices_if_given_in_the_same_message(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "combined-choice"
+    turn = setup(days=60, policy=MULTI_METHOD_POLICY)(key, model, optimize=True)
+    turn("quero parcelar")
+    assert "Em 2 pagamentos via PIX" in turn("2 vezes no pix").content
+    assert model.calls == 0
+    assert_no_financial_action(key)
+
+
+def test_fastcollect_accepts_a_new_count_and_a_policy_allowed_pix_choice(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "update-count"
+    turn = setup(days=121, policy=MULTI_METHOD_POLICY)(key, model, optimize=True)
+    turn("quero parcelar")
+    assert "Para 2 pagamentos" in turn("2x").content
+    assert "Para 3 pagamentos" in turn("três vezes").content
+    assert "Em 3 pagamentos via PIX" in turn("pode ser no pix").content
+    assert_no_financial_action(key)
+    assert "DUMMY-PIX-" in turn("Sim, consigo").content
+    agreement = next(iter(SessionStore().read(key)["agreements"].values()))
+    assert agreement["installments"] == 3
+    assert model.calls == 0
+
+
+def test_fastcollect_revalidates_the_policy_after_asking_for_the_method(setup):
+    model = CountingModel(responses=[say("Fluxo normal")])
+    key = "method-policy-changed"
+    turn = setup(days=60, policy=MULTI_METHOD_POLICY)(key, model, optimize=True)
+    turn("quero parcelar")
+    assert "Para 2 pagamentos" in turn("duas vezes").content
+    with SessionStore().transaction(key) as state:
+        state["snapshot_id"] = "portfolio-5-new"
+    assert turn("Pix").content == "Fluxo normal"
+    assert model.calls == 1
     assert_no_financial_action(key)
 
 

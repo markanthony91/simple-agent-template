@@ -486,6 +486,9 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         previous_installment = (
             isinstance(previous, dict) and previous.get("payment_type") == "installment"
         )
+        pending_count = metadata.get("fastcollect_installment_count")
+        if not previous_installment or type(pending_count) is not int:
+            pending_count = None
         request = None
         if scope[0] == 5:
             date_notice = bool(metadata.get("fastcollect_date_notice"))
@@ -499,6 +502,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                     or metadata.get("payment_quote_id")
                 ),
                 date_pending=True,
+                pending_count=pending_count,
             )
         if not (choice or direct_simulation or request or isinstance(previous, dict)):
             return None
@@ -542,7 +546,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             prior_terms = metadata.get("fastcollect_entry_terms") or (
                 pending["offer"] if pending else {}
             )
-            count = prior_terms.get("installments")
+            count = pending_count or prior_terms.get("installments")
             with sessions.transaction(key) as current:
                 if not current.get("identity_verified") or current.get("agreements"):
                     return None
@@ -668,6 +672,16 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 "Em quantos pagamentos você quer simular?",
                 metadata,
             )
+        if request.kind == "choose" and not request.method and len(methods) > 1:
+            count = request.counts[0]
+            if 2 <= count <= limit and not date_pending:
+                labels = " ou ".join(
+                    METHOD_LABELS[method].capitalize() for method in methods
+                )
+                metadata["fastcollect_installment_count"] = count
+                return self._modality_message(
+                    f"Para {count} pagamentos, você prefere {labels}?", metadata
+                )
         if request.kind == "clarify" or (not request.method and len(methods) != 1):
             return self._modality_message(modality_reply(options), metadata)
         method = request.method or methods[0]

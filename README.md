@@ -8,6 +8,8 @@ ambígua. O comparativo calcula as opções válidas pela política fixada na se
 sem selecionar uma proposta. Se o cliente condicionar a negociação a uma data,
 o Runtime informa que esse vencimento não pode ser confirmado e mantém o
 parcelamento em consulta até o cliente aceitar explicitamente o vencimento padrão.
+Quando a política oferece mais de um meio de parcelamento, a quantidade escolhida
+fica vinculada à pergunta sobre o meio. A resposta com o meio retoma essa quantidade.
 
 ## 0.22.12 — parcelamento no chat da UseDigi
 
