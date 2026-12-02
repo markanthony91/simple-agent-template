@@ -1,4 +1,14 @@
-# Agent Runtime — OKF simulator (0.22.21)
+# Agent Runtime — OKF simulator (0.22.22)
+
+## 0.22.22 — contexto de negociação na sessão FastCollect
+
+O Runtime guarda o meio de pagamento à vista validado e o vincula à política
+fixada na sessão. Após uma pergunta lateral, retoma a mesma negociação quando
+a pessoa solicita outro percentual. Um pedido contextual como “e se for 20?”
+é tratado como percentual apenas quando a sessão já estava tratando desconto.
+A troca explícita de meio é validada pela política. O encerramento ou a troca
+de modalidade descarta a escolha anterior. O aceite continua vinculado ao ID
+e aos termos exibidos na cotação.
 
 ## 0.22.21 — redação da recusa e da retomada FastCollect
 

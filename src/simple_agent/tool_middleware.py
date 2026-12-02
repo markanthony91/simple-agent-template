@@ -360,7 +360,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                         "cash_discount_method": method,
                     },
                 )
-        if result := self._payment_modality(runtime, text, metadata):
+        if result := self._payment_modality(runtime, text, metadata, messages):
             if (
                 result["jump_to"] == "end"
                 and isinstance(runtime.context, dict)
@@ -466,6 +466,16 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 ],
             }
         if stop or acknowledge:
+            scope = portfolio_context(runtime)
+            if stop and scope and scope[0] == 5:
+                key = get_config()["configurable"]["thread_id"]
+                sessions = SessionStore()
+                if sessions.exists(key):
+                    with sessions.transaction(key) as current:
+                        if current.get("portfolio_tenant_id") == scope[
+                            1
+                        ] and payment_quote.cash_negotiation(current):
+                            payment_quote.clear_cash_negotiation(current)
             return {
                 "jump_to": "end",
                 "messages": [
@@ -530,7 +540,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         }
         return self._call_payment(args)
 
-    def _payment_modality(self, runtime, text, metadata):
+    def _payment_modality(self, runtime, text, metadata, messages):
+        scope = portfolio_context(runtime)
+        if not scope:
+            return None
+        if scope[0] == 5:
+            text = payment_quote.negotiation_revision(text)
         choice = re.fullmatch(
             r"(?:(?:(?:quero(?: pagar)?|vou pagar|prefiro|pagar|pagamento) )?"
             r"(?P<cash>[àa] vista)|(?:(?:quero pagar|vou pagar|prefiro|pagar|quero) )?"
@@ -546,9 +561,6 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         previous = metadata.get(
             "payment_modality", metadata.get("fastcollect_modality")
         )
-        scope = portfolio_context(runtime)
-        if not scope:
-            return None
         previous_installment = (
             isinstance(previous, dict) and previous.get("payment_type") == "installment"
         )
@@ -585,11 +597,27 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 "choose", (comparison["installments"],), comparison["method"]
             )
         cash_discount = (
-            payment_quote.cash_discount_request(text) if scope[0] == 5 else None
+            payment_quote.cash_discount_request(text, contextual=True)
+            if scope[0] == 5
+            else None
+        )
+        selected_method = (
+            payment_quote.cash_method_choice(text) if scope[0] == 5 else None
+        )
+        declined_method = scope[0] == 5 and re.fullmatch(
+            r"nao (?:quero|vou usar|prefiro usar) (?:o )?(?:pix|boleto)"
+            r"(?:,? obrigad[oa])?[.!]?",
+            _normalize(text),
         )
         inquiry = payment_quote.cash_discount_inquiry(text) if scope[0] == 5 else None
         if not (
-            choice or request or cash_discount or inquiry or isinstance(previous, dict)
+            choice
+            or request
+            or cash_discount
+            or inquiry
+            or selected_method
+            or declined_method
+            or isinstance(previous, dict)
         ):
             return None
         if scope[0] == 2 and choice and choice["cash"]:
@@ -615,12 +643,26 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         ):
             return None
         pending = session.get("pending_payment_quote")
-        cash_method = metadata.get(
-            "cash_discount_method"
-        ) or payment_quote.cash_quote_method(pending, metadata)
+        saved = payment_quote.cash_negotiation(session)
+        if saved and (choice or request or declined_method):
+            with sessions.transaction(key) as current:
+                payment_quote.clear_cash_negotiation(current)
+            pending = None
+            saved = {}
+        if declined_method:
+            return None
+        cash_method = (
+            metadata.get("cash_discount_method")
+            or payment_quote.cash_quote_method(pending, metadata)
+            or saved.get("method")
+        )
         if not session.get("fastcollect_principal_demo"):
             cash_discount = None
             inquiry = None
+        elif cash_discount and not payment_quote.allows_contextual_discount(
+            messages, saved
+        ):
+            cash_discount = payment_quote.cash_discount_request(text)
         if cash_discount and not (
             cash_discount["cash"]
             or cash_method
@@ -645,6 +687,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             and metadata.get("cash_requested_discount") is not None
             and payment_quote.cash_method_choice(text) is not None
         )
+        switching_method = (
+            saved
+            and selected_method
+            and selected_method != saved["method"]
+            and not queued_discount
+        )
         date_pending = session.get("installment_due_date_pending")
         if (
             request
@@ -657,6 +705,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             and not cash_discount
             and not inquiry
             and not queued_discount
+            and not switching_method
             and (not request or pending["offer"]["payment_type"] != "installment")
         ):
             return None
@@ -678,9 +727,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return self._modality_message(
                 INSTALLMENT_DATE_REPLY, {"installment_date_notice": True}
             )
-        if choice or cash_discount or inquiry:
+        if choice or cash_discount or inquiry or switching_method:
             kind = (
-                "cash" if cash_discount or inquiry or choice["cash"] else "installment"
+                "cash"
+                if cash_discount or inquiry or switching_method or choice["cash"]
+                else "installment"
             )
             options = payment_options(session, kind)
             if not options:
@@ -689,6 +740,18 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                         "Não consegui validar a política do pagamento à vista."
                     )
                 return None
+            cash_method = cash_method if cash_method in options["methods"] else None
+            if inquiry:
+                cash_method = inquiry["method"] or cash_method
+            elif switching_method:
+                cash_method = selected_method
+            explicit_method = (
+                cash_discount["method"]
+                if cash_discount
+                else inquiry["method"]
+                if inquiry
+                else selected_method
+            )
             with sessions.transaction(key) as current:
                 if (
                     not current.get("identity_verified")
@@ -696,9 +759,29 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 ):
                     return None
                 current["receipts"][options["policy_path"]] = options["receipt"]
-            cash_method = cash_method if cash_method in options["methods"] else None
+                if explicit_method and explicit_method not in options["methods"]:
+                    payment_quote.clear_cash_negotiation(current)
+                if (inquiry or switching_method) and cash_method in options["methods"]:
+                    payment_quote.remember_cash_negotiation(
+                        current,
+                        options["policy_path"],
+                        cash_method,
+                        reviewing=bool(inquiry or saved.get("reviewing_discount")),
+                    )
+                    if explicit_method and explicit_method != saved.get("method"):
+                        current.pop("pending_payment_quote", None)
+            if switching_method:
+                if cash_method not in options["methods"]:
+                    return self._modality_message(
+                        modality_reply(options), {"payment_modality": options}
+                    )
+                reply = f"Podemos avaliar outra condição à vista via {METHOD_LABELS[cash_method]}."
+                return self._modality_message(
+                    negotiation_presentation.compose_discount(
+                        runtime, session, reply, cash_method
+                    )
+                )
             if inquiry:
-                cash_method = inquiry["method"] or cash_method
                 if cash_method and cash_method not in options["methods"]:
                     return self._modality_message(
                         modality_reply(options), {"payment_modality": options}
@@ -1120,6 +1203,24 @@ class DirectReplyMiddleware(AgentMiddleware):
                                     refused_percentage=args["discount_percentage"],
                                 )
                                 if refusal:
+                                    with SessionStore().transaction(key) as current:
+                                        if (
+                                            current.get("identity_verified")
+                                            and not current.get("agreements")
+                                            and current.get("snapshot_id")
+                                            == options["receipt"]["snapshot_id"]
+                                            and current.get("receipts", {}).get(
+                                                options["policy_path"]
+                                            )
+                                            == options["receipt"]
+                                        ):
+                                            payment_quote.remember_cash_negotiation(
+                                                current,
+                                                options["policy_path"],
+                                                method,
+                                                reviewing=True,
+                                            )
+                                            current.pop("pending_payment_quote", None)
                                     quote_metadata["cash_discount_refusal"] = True
                                     reply = negotiation_presentation.compose_discount(
                                         runtime, session, refusal, method, refused=True
@@ -1129,6 +1230,9 @@ class DirectReplyMiddleware(AgentMiddleware):
                     quote_metadata["installment_limit"] = payload["installment_limit"]
                 if declines:
                     quote_metadata["payment_negotiation_closed"] = True
+                    if payment_quote.cash_negotiation(session):
+                        with SessionStore().transaction(key) as current:
+                            payment_quote.clear_cash_negotiation(current)
         report = audit_response(reply, session)
         report.update(
             mode="deterministic_backend",
@@ -1397,6 +1501,19 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
     key = get_config().get("configurable", {}).get("thread_id")
     latest_human_text = _latest_human_text(request)
     session = SessionStore().read(key)
+    closed = "nostream" in (
+        getattr(getattr(request, "model", None), "tags", None) or []
+    ) and payment_quote.NO_MORE_OFFERS.search(_normalize(latest_human_text))
+    if (
+        closed
+        and payment_quote.cash_negotiation(session)
+        and any(
+            message.type == "ai" and not message.tool_calls
+            for message in response.result
+        )
+    ):
+        with SessionStore().transaction(key) as current:
+            payment_quote.clear_cash_negotiation(current)
     for message in response.result:
         if message.type != "ai" or message.tool_calls:
             continue
@@ -1415,9 +1532,7 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
             message.content, session, latest_human_text
         )
         message.content = _with_demo_cpf_hint(message.content, session)
-        if "nostream" in (
-            getattr(getattr(request, "model", None), "tags", None) or []
-        ) and payment_quote.NO_MORE_OFFERS.search(_normalize(latest_human_text)):
+        if closed:
             message.content = payment_quote.without_sales_invitation(message.content)
             message.additional_kwargs["payment_negotiation_closed"] = True
         report = audit_response(
@@ -1653,6 +1768,14 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     "Não sugira desconto, não peça percentual e nunca invente percentual. "
                     "A prévia e a pergunta de aceite são apresentadas pelo Runtime. "
                     "Nunca peça que o cliente digite uma frase específica de confirmação."
+                )
+            if saved := payment_quote.cash_negotiation(session):
+                quote_rule += (
+                    f" A negociação em aberto é à vista via {METHOD_LABELS[saved['method']]}. "
+                    "Preserve esse meio até o cliente mudar de opção e pergunte só pelo "
+                    "que estiver faltando. Em uma pergunta lateral, responda ao assunto "
+                    "sem simular ou fechar a proposta. Uma condição nova precisa passar "
+                    "pela ferramenta. O contexto salvo nunca equivale a aceite."
                 )
             content = (
                 content + quote_rule
