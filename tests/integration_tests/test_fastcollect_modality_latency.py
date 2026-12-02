@@ -116,6 +116,8 @@ def setup(isolated, monkeypatch):
         form=True,
         principal_demo=False,
         release="synthetic",
+        allowed_tools=None,
+        tenant="synthetic",
     ):
         snapshot = f"portfolio-{scope}-{release}"
         branch = USEDIGI_BRANCH if scope == 2 else BRANCH
@@ -172,8 +174,13 @@ def setup(isolated, monkeypatch):
                     context={
                         "portfolio_context": {
                             "scope_id": scope,
-                            "tenant_id": "synthetic",
-                        }
+                            "tenant_id": tenant,
+                        },
+                        **(
+                            {"allowed_tools": allowed_tools}
+                            if allowed_tools is not None
+                            else {}
+                        ),
                     },
                 )["messages"][-1]
 
@@ -412,17 +419,19 @@ def test_modality_and_next_choice_skip_the_model(
         ({"verified": False}, "Quero parcelar"),
         ({"scope": 2, "policy": USEDIGI_POLICY, "verified": False}, "Quero parcelar"),
         ({"scope": 2, "policy": USEDIGI_POLICY, "form": False}, "Quero parcelar"),
-        ({"scope": 7}, "Quero parcelar"),
-        ({"alternate_policy": POLICY}, "Quero parcelar"),
+        ({"scope": 8, "allowed_tools": ["okf_read"]}, "Quero parcelar"),
+        ({"scope": 8, "allowed_tools": ["generate_payment_offer"]}, "Quero parcelar"),
+        ({"scope": 8, "alternate_policy": POLICY}, "Quero parcelar"),
         (
-            {"policy": POLICY.replace("status: stable", "status: draft")},
+            {"scope": 8, "policy": POLICY.replace("status: stable", "status: draft")},
             "Quero parcelar",
         ),
         (
             {
+                "scope": 8,
                 "policy": POLICY.replace(
                     "status: stable", "status: stable\neffective_until: 2020-01-01"
-                )
+                ),
             },
             "Quero parcelar",
         ),
@@ -436,6 +445,45 @@ def test_uncertain_or_out_of_scope_turn_uses_existing_flow(setup, options, choic
     assert turn(choice).content == "Fluxo normal"
     assert model.calls == 1
     assert_no_financial_action("normal")
+
+
+def test_new_portfolio_uses_its_own_policy_for_comparison_and_acceptance(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "future-installments"
+    turn = setup(scope=8, policy=USEDIGI_POLICY)(key, model, optimize=True)
+    assert "até 3 pagamentos" in turn("Quero parcelar").content
+    comparison = turn("2 ou 3 depende do valor").content
+    assert "R$ 600,00" in comparison and "R$ 400,00" in comparison
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
+    quote = turn("duas vezes").content
+    assert "R$ 600,00" in quote and "DUMMY-" not in quote
+    assert_no_financial_action(key)
+    assert "DUMMY-BOLETO-" in turn("Aceito").content
+    assert model.calls == 0
+
+
+def test_new_portfolio_cannot_use_another_tenants_session(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "future-tenant-isolation"
+    turn = setup(scope=8, tenant="different-tenant")(key, model, optimize=True)
+    with pytest.raises(ValueError, match="portfolio_scope_mismatch"):
+        turn("Quero parcelar")
+    assert_no_financial_action(key)
+    assert model.calls == 0
+
+
+def test_new_portfolio_can_simulate_its_single_cash_method(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "future-pix"
+    turn = setup(scope=8, policy=USEDIGI_POLICY)(key, model, optimize=True)
+    first = turn("Quero pagar à vista").content
+    assert "via Pix" in first and "boleto" not in first
+    quote = turn("Sim").content
+    assert "PIX" in quote and "DUMMY-" not in quote
+    assert_no_financial_action(key)
+    assert "DUMMY-PIX-" in turn("Aceito").content
+    assert model.calls == 0
 
 
 def test_followup_requires_the_receipt_of_the_pinned_snapshot(setup):
