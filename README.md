@@ -1,4 +1,13 @@
-# Agent Runtime — OKF simulator (0.22.18)
+# Agent Runtime — OKF simulator (0.22.19)
+
+## 0.22.19 — continuidade da negociação FastCollect
+
+Ao recusar um desconto à vista acima do teto no escopo 5, o Runtime informa o
+limite da política vigente para o meio já escolhido. Um novo percentual é
+validado antes de ser simulado. Na comparação de parcelamento com uma única
+opção válida, a resposta apresenta essa condição e pergunta se pode preparar
+a proposta. Uma resposta afirmativa abre a prévia correspondente. O aceite da
+prévia é a etapa que autoriza registrar o acordo.
 
 ## 0.22.18 — variação de abertura na negociação FastCollect
 

@@ -536,6 +536,18 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             request = InstallmentIntent(
                 "choose", (int(direct_simulation[1]),), "boleto"
             )
+        comparison = (
+            metadata.get("installment_comparison_choice")
+            if scope[0] == 5 and previous_installment
+            else None
+        )
+        selected_comparison = comparison and (
+            payment_quote.entry_demo_acceptance(text) or text.rstrip(".!") == "pode ser"
+        )
+        if selected_comparison:
+            request = InstallmentIntent(
+                "choose", (comparison["installments"],), comparison["method"]
+            )
         cash_discount = (
             payment_quote.cash_discount_request(text) if scope[0] == 5 else None
         )
@@ -615,8 +627,10 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if request and request.kind == "date":
             if not payment_options(session, "installment"):
                 return None
-            prior_terms = metadata.get("fastcollect_entry_terms") or (
-                pending["offer"] if pending else {}
+            prior_terms = (
+                comparison
+                or metadata.get("fastcollect_entry_terms")
+                or (pending["offer"] if pending else {})
             )
             count = pending_count or prior_terms.get("installments")
             with sessions.transaction(key) as current:
@@ -723,7 +737,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                     modality_reply(previous), {"payment_modality": previous}
                 )
             return self._installment_reply(
-                session, previous, request, metadata.get("installment_values_only")
+                session,
+                previous,
+                request,
+                metadata.get("installment_values_only"),
+                comparison=comparison if selected_comparison else None,
             )
         if previous["payment_type"] != "cash":
             return None
@@ -756,7 +774,9 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             else None,
         )
 
-    def _installment_reply(self, session, options, request, values_only):
+    def _installment_reply(
+        self, session, options, request, values_only, *, comparison=None
+    ):
         methods = options["methods"]
         limit = options["installments"]
         metadata = {"payment_modality": options}
@@ -811,19 +831,48 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                             metadata,
                         )
             offers = installment_previews(session, options, counts, method)
-            sections = [
+            sections = []
+            if any(count > limit for count in counts):
+                sections.append(f"O limite é de {limit} pagamentos.")
+            if (
+                not date_pending
+                and session.get("portfolio_scope_id") == 5
+                and len(offers) == 1
+            ):
+                offer = offers[0]
+                count = offer["installments"]
+                metadata["installment_comparison_choice"] = {
+                    "installments": count,
+                    "method": method,
+                    "down_payment_amount": offer.get("down_payment_amount", "0"),
+                }
+                parts = []
+                for number, amount in enumerate(offer["installment_schedule"], 1):
+                    label = f"na {number}ª parcela"
+                    if number == 1 and offer.get("down_payment_amount"):
+                        label = "de entrada"
+                    parts.append(f"{payment_quote.brl(amount)} {label}")
+                terms = ", ".join(parts[:-1]) + " e " + parts[-1]
+                sections.extend(
+                    [
+                        f"Em {count} pagamentos via {METHOD_LABELS[method]}, são {terms}. "
+                        f"Total de {payment_quote.brl(offer['negotiated_amount'])}.",
+                        "Posso preparar a proposta nessa condição?",
+                    ]
+                )
+                return self._modality_message("\n\n".join(sections), metadata)
+            sections.extend(
                 f"**Em {offer['installments']} pagamentos**\n"
                 + payment_quote.preview(offer, method, natural=True, invite=False)
                 for offer in offers
-            ]
-            if any(count > limit for count in counts):
-                sections.insert(0, f"O limite é de {limit} pagamentos.")
+            )
             if not offers:
                 sections.append("Não consegui simular as condições solicitadas.")
-            if date_pending:
-                sections.append(INSTALLMENT_DATE_REPLY)
-            else:
-                sections.append("Em quantos pagamentos você quer seguir?")
+            sections.append(
+                INSTALLMENT_DATE_REPLY
+                if date_pending
+                else "Em quantos pagamentos você quer seguir?"
+            )
             return self._modality_message("\n\n".join(sections), metadata)
         count = request.counts[0]
         if not 2 <= count <= limit:
@@ -834,6 +883,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 "method": method,
                 "policy_path": options["policy_path"],
                 "installments": count,
+                **(
+                    {"down_payment_amount": comparison["down_payment_amount"]}
+                    if comparison
+                    else {}
+                ),
             }
         )
 
@@ -986,10 +1040,17 @@ class DirectReplyMiddleware(AgentMiddleware):
                     for message in reversed(state.get("messages", [])):
                         if message.type == "human":
                             break
-                        if message.type == "ai" and any(
-                            call["id"] == tool_message.tool_call_id
-                            for call in message.tool_calls
-                        ):
+                        if message.type != "ai":
+                            continue
+                        call = next(
+                            (
+                                item
+                                for item in message.tool_calls
+                                if item["id"] == tool_message.tool_call_id
+                            ),
+                            None,
+                        )
+                        if call:
                             quote_metadata.update(
                                 {
                                     key: message.additional_kwargs[key]
@@ -1000,6 +1061,31 @@ class DirectReplyMiddleware(AgentMiddleware):
                                     if key in message.additional_kwargs
                                 }
                             )
+                            options = quote_metadata.get("payment_modality") or {}
+                            method = quote_metadata.get("cash_discount_method")
+                            args = call["args"]
+                            if (
+                                not declines
+                                and payment_quote.fastcollect_web_demo(session)
+                                and session.get("fastcollect_principal_demo")
+                                and args.get("payment_type") == "cash"
+                                and method == args.get("method")
+                                and method in options.get("methods", ())
+                                and options.get("receipt", {}).get("snapshot_id")
+                                == session.get("snapshot_id")
+                                and args.get("policy_path")
+                                == options.get("policy_path")
+                                and args.get("discount_percentage") is not None
+                            ):
+                                reply = (
+                                    cash_discount_reply(
+                                        session,
+                                        options,
+                                        method,
+                                        refused_percentage=args["discount_percentage"],
+                                    )
+                                    or reply
+                                )
                             break
                 if payload.get("installment_limit"):
                     quote_metadata["installment_limit"] = payload["installment_limit"]
