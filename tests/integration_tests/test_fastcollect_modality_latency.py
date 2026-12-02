@@ -311,10 +311,6 @@ def test_modality_and_next_choice_skip_the_model(
         ({"verified": False}, "Quero parcelar"),
         ({"scope": 2, "policy": USEDIGI_POLICY, "verified": False}, "Quero parcelar"),
         ({"scope": 2, "policy": USEDIGI_POLICY, "form": False}, "Quero parcelar"),
-        (
-            {"scope": 2, "policy": USEDIGI_POLICY},
-            "Quero simular em 4 vezes no boleto.",
-        ),
         ({"scope": 7}, "Quero parcelar"),
         ({"alternate_policy": POLICY}, "Quero parcelar"),
         (
@@ -379,7 +375,7 @@ def test_fastcollect_remembers_the_count_while_asking_for_method(setup, quantity
     turn("quero parcelar")
     reply = turn(quantity)
     assert reply.content == "Para 2 pagamentos, você prefere Pix ou Boleto?"
-    assert reply.additional_kwargs["fastcollect_installment_count"] == 2
+    assert reply.additional_kwargs["installment_pending_count"] == 2
     assert turn("tanto faz").content == reply.content
     assert_no_financial_action(key)
 
@@ -481,7 +477,7 @@ def test_fastcollect_counts_from_one_to_ten_follow_policy(
             assert (
                 reply.content == f"Para {count} pagamentos, você prefere Pix ou Boleto?"
             )
-            assert reply.additional_kwargs["fastcollect_installment_count"] == count
+            assert reply.additional_kwargs["installment_pending_count"] == count
             assert_no_financial_action(key)
             reply = turn("boleto")
         assert f"Em {count} pagamentos via boleto" in reply.content
@@ -568,7 +564,7 @@ def test_fastcollect_date_stays_open_until_explicitly_released(setup):
     reply = turn("só os valores").content
     assert "R$ 50,00" in reply and "R$ 1.150,00" in reply
     assert "e-mail" not in reply and "R$" not in turn("pode seguir").content
-    assert SessionStore().read(key)["fastcollect_installment_date_pending"]
+    assert SessionStore().read(key)["installment_due_date_pending"]
     assert "pending_payment_quote" not in SessionStore().read(key)
     assert_no_financial_action(key)
     assert "Em quantos pagamentos" in turn("aceito o vencimento padrão").content
@@ -642,3 +638,46 @@ def test_fastcollect_comparison_after_an_offer_requires_a_new_choice(setup):
     assert "entrada mínima" in turn("3x").content
     assert model.calls == 1
     assert_no_financial_action(key)
+
+
+def test_usedigi_comparison_uses_the_same_flow_and_keeps_its_acceptance(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "usedigi-compare"
+    turn = setup(scope=2, days=90, amount="1250.00", policy=USEDIGI_POLICY)(
+        key, model, optimize=True
+    )
+    assert "até 3 pagamentos" in turn("quero parcelar").content
+    for phrase in ("2x no pix da?", "Quero simular em 4 vezes no boleto."):
+        reply = turn(phrase).content
+        assert "boleto" in reply and "R$" not in reply
+        assert_no_financial_action(key)
+
+    reply = turn("2 ou 3 depende do valor").content
+    assert "Em 2 pagamentos" in reply and "R$ 625,00" in reply
+    assert "Em 3 pagamentos" in reply and "R$ 416,66" in reply
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert "Em quantos pagamentos" in turn("sim").content
+    assert_no_financial_action(key)
+
+    reply = turn("três vezes").content
+    assert "confirme esta proposta" in reply and "DUMMY-" not in reply
+    assert_no_financial_action(key)
+    assert "DUMMY-BOLETO-" in turn("Aceito").content
+    assert model.calls == 0
+
+
+def test_usedigi_date_condition_also_blocks_a_previous_quote(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "usedigi-date"
+    turn = setup(scope=2, days=90, amount="1250.00", policy=USEDIGI_POLICY)(
+        key, model, optimize=True
+    )
+    assert (
+        "confirme esta proposta" in turn("Pode simular em 3 vezes no boleto?").content
+    )
+    assert "não permite confirmar a data" in turn("só pago depois do dia 20").content
+    assert "não permite confirmar a data" in turn("aceito").content
+    reply = turn("só os valores").content
+    assert "Em 3 pagamentos" in reply and "Em 2 pagamentos" not in reply
+    assert_no_financial_action(key)
+    assert model.calls == 0

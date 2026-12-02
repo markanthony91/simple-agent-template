@@ -159,10 +159,8 @@ def generate_payment_offer(
                     {"created": False, "reason": "identity_verification_required"}
                 )
             fastcollect_demo = fastcollect_web_demo(state)
-            if (
-                fastcollect_demo
-                and payment_type == "installment"
-                and state.get("fastcollect_installment_date_pending")
+            if payment_type == "installment" and state.get(
+                "installment_due_date_pending"
             ):
                 return _json(
                     {"created": False, "reason": "installment_due_date_unresolved"}
