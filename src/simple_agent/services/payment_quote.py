@@ -4,6 +4,8 @@ from decimal import Decimal, InvalidOperation
 import re
 from typing import Any
 
+from simple_agent.services import negotiation_presentation
+
 
 def brl(value: Any) -> str:
     try:
@@ -383,15 +385,16 @@ def confirmed_quote(
     source_id = offer.get("source_message_id")
     if not source_id or source_id == message_id:
         return False
+    standard = preview(offer, pending["method"])
+    configured = preview(offer, pending["method"], natural=natural, scope_id=scope_id)
+    style = shown.additional_kwargs.get("negotiation_style")
+    if natural and isinstance(style, str) and style in negotiation_presentation.STYLES:
+        configured = negotiation_presentation.render(configured, style, stage="quote")
     return (
         shown.additional_kwargs.get("payment_quote_id") == offer["offer_id"]
         and (
-            shown.content == preview(offer, pending["method"])
-            or (
-                (natural or scope_id == 2)
-                and shown.content
-                == preview(offer, pending["method"], natural=natural, scope_id=scope_id)
-            )
+            shown.content == standard
+            or ((natural or scope_id == 2) and shown.content == configured)
         )
         and next((m.id for m in history if m.type == "human"), None) == source_id
     )

@@ -1,4 +1,14 @@
-# Agent Runtime — OKF simulator (0.22.16)
+# Agent Runtime — OKF simulator (0.22.17)
+
+## 0.22.17 — piloto de conversa na negociação FastCollect
+
+Com `fastcollect_conversation_pilot: true` no contexto do Assistant, o chat
+FastCollect usa a rota principal para escolher a abertura e a forma de expressar
+o próximo passo depois que a identidade e a condição foram validadas. A chamada
+é curta e sem ferramentas. O Runtime insere os valores, os limites e os meios
+validados e preserva o vínculo do aceite com a cotação exibida. Falha do modelo
+ou resposta fora das opções volta à resposta canônica. O piloto atua nas
+opções, comparações, consultas de desconto e prévias de negociação da carteira.
 
 ## 0.22.16 — consulta de desconto na demo FastCollect
 

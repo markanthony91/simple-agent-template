@@ -118,6 +118,7 @@ def setup(isolated, monkeypatch):
         release="synthetic",
         allowed_tools=None,
         tenant="synthetic",
+        conversation_pilot=False,
     ):
         snapshot = f"portfolio-{scope}-{release}"
         branch = USEDIGI_BRANCH if scope == 2 else BRANCH
@@ -181,6 +182,7 @@ def setup(isolated, monkeypatch):
                             if allowed_tools is not None
                             else {}
                         ),
+                        "fastcollect_conversation_pilot": conversation_pilot,
                     },
                 )["messages"][-1]
 
