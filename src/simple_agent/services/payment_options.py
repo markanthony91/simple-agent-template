@@ -8,7 +8,9 @@ from simple_agent.services.offer_policy import (
     overdue_tier,
     policy_document_scope,
     read_policy_document,
+    resolve_offer_discount,
     terms_for_payment_type,
+    validate_and_price_policy,
 )
 from simple_agent.services.payment_policy import validate_requested_payment_policy
 
@@ -119,6 +121,36 @@ def modality_reply(options):
         f"O parcelamento é via {methods}, em até {options['installments']} pagamentos. "
         "Em quantos pagamentos você quer seguir?"
     )
+
+
+def cash_discount_reply(session, options, method):
+    from simple_agent.services.payment_quote import brl
+
+    receipt = options["receipt"]
+    path = options["policy_path"]
+    scoped = {**session, "receipts": {path: receipt}}
+    label = f"à vista via {METHOD_LABELS[method]}" if method else "à vista"
+    try:
+        with policy_document_scope():
+            _, _, meta = read_policy_document(receipt["snapshot_id"], path)
+            terms = terms_for_payment_type(meta["negotiation"], "cash")
+            tiers = terms.get("max_discount_tiers")
+            if tiers is None:
+                percent = resolve_offer_discount(terms, session["fixture"])
+            else:
+                tier = overdue_tier(tiers, debt_days_overdue(session["fixture"]))
+                percent = money(tier["max_discount_percentage"])
+            if not percent:
+                return f"A política desta dívida prevê pagamento {label} sem desconto."
+            _, total = validate_and_price_policy(scoped, path, "cash", 1, percent)
+    except (ArithmeticError, KeyError, OSError, TypeError, ValueError):
+        return (
+            f"Não consegui confirmar uma condição de desconto {label} para esta dívida."
+        )
+    rate = format(percent.normalize(), "f").replace(".", ",")
+    if tiers is not None:
+        return f"Para pagamento {label}, a política permite até {rate}% de desconto nesta dívida."
+    return f"Pela política, o pagamento {label} tem {rate}% de desconto e fica em {brl(total)}."
 
 
 def installment_previews(session, options, counts, method):

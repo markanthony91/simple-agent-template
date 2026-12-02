@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.22.15)
+# Agent Runtime — OKF simulator (0.22.16)
+
+## 0.22.16 — consulta de desconto na demo FastCollect
+
+Quando o cliente pergunta sobre desconto à vista, o Runtime informa a condição
+da política fixada na sessão. Um teto é exibido como limite. A resposta
+preserva o meio que o cliente já escolheu. Se ele informar um percentual por
+iniciativa própria, a ferramenta revalida o limite e calcula a simulação. O
+acordo exige o consentimento sobre a condição apresentada.
 
 ## 0.22.15 — negociação rápida por política da carteira
 

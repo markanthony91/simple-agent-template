@@ -153,6 +153,27 @@ def cash_method_choice(text: str) -> str | None:
     return match[1] if match else None
 
 
+def cash_discount_inquiry(text: str) -> re.Match | None:
+    return re.fullmatch(
+        r"(?:(?:se eu (?:pagar|quitar) )?[àa] vista,? )?"
+        r"(?:(?:eu )?(?:quero|consigo|tenho|tem|d[áa] (?:para|pra) conseguir|qual [ée] o) )?"
+        r"(?:(?:um|algum) )?desconto(?: [àa] vista)?"
+        r"(?: (?:no|via|por) (?P<method>pix|boleto))?",
+        text.rstrip(" .!?"),
+    )
+
+
+def cash_quote_method(pending, metadata) -> str | None:
+    if not pending:
+        return None
+    offer = pending["offer"]
+    if offer["payment_type"] == "cash" and offer["offer_id"] == metadata.get(
+        "payment_quote_id"
+    ):
+        return pending["method"]
+    return None
+
+
 def demo_cash_discount_authorized(
     messages, pending, percent: Decimal, method: str
 ) -> bool:
@@ -165,9 +186,14 @@ def demo_cash_discount_authorized(
     context = previous.additional_kwargs if previous is not None else {}
     text = reply_text(human.content)
     cash = context.get("payment_modality", {}).get("payment_type") == "cash"
+    prior_method = context.get("cash_discount_method") or cash_quote_method(
+        pending, context
+    )
     if request := cash_discount_request(text):
-        if cash or request["cash"]:
-            return Decimal(request["percent"]) == percent and request["method"] in (
+        if cash or request["cash"] or prior_method:
+            return Decimal(request["percent"]) == percent and (
+                request["method"] or prior_method
+            ) in (
                 None,
                 method,
             )
