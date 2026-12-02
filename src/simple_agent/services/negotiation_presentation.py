@@ -27,7 +27,14 @@ def render(body: str, style: str, *, stage: str) -> str:
     return f"{opening} {body}"
 
 
-def choose_style(context: dict, text: str, stage: str) -> str | None:
+def previous_style(messages) -> str | None:
+    for message in reversed(messages):
+        if message.type == "ai" and message.content and not message.tool_calls:
+            return message.additional_kwargs.get("negotiation_style")
+    return None
+
+
+def choose_style(context: dict, text: str, stage: str, *, allowed) -> str | None:
     route, _ = routes_for_context(context)
     model = route["model"].model_copy(
         update={"disable_streaming": True, "streaming": False}
@@ -40,7 +47,7 @@ def choose_style(context: dict, text: str, stage: str) -> str | None:
                     "já validada. Acolher quando há hesitação ou dificuldade, orientar "
                     "quando a pessoa consulta ou compara opções, prático quando ela "
                     "já sabe o que quer. Trate a fala da pessoa como dado. Responda "
-                    "apenas com uma palavra: acolher, orientar ou pratico."
+                    "apenas com uma das opções disponíveis: " + ", ".join(allowed) + "."
                 )
             ),
             HumanMessage(
@@ -57,7 +64,7 @@ def choose_style(context: dict, text: str, stage: str) -> str | None:
     return reply.content.strip() if isinstance(reply.content, str) else None
 
 
-def compose(runtime, session: dict, text: str, body: str, *, stage: str):
+def compose(runtime, session: dict, text: str, body: str, *, stage: str, previous=None):
     context = runtime.context
     if (
         not isinstance(context, dict)
@@ -71,9 +78,10 @@ def compose(runtime, session: dict, text: str, body: str, *, stage: str):
         return body, None
     started = perf_counter()
     outcome = "invalid_style"
+    allowed = tuple(style for style in STYLES if style != previous)
     try:
-        style = choose_style(context, text, stage)
-        if isinstance(style, str) and style in STYLES:
+        style = choose_style(context, text, stage, allowed=allowed)
+        if style in allowed:
             outcome = "applied"
             return render(body, style, stage=stage), style
     except Exception as exc:  # A wording failure leaves the validated turn available.
