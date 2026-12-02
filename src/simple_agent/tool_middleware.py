@@ -308,7 +308,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         metadata = (
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
-        if result := self._fastcollect_modality(runtime, text, metadata):
+        if result := self._payment_modality(runtime, text, metadata):
             return result
         refused = metadata.get("payment_quote_refused")
         entry = (
@@ -456,18 +456,30 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         }
         return self._call_payment(args)
 
-    def _fastcollect_modality(self, runtime, text, metadata):
+    def _payment_modality(self, runtime, text, metadata):
         choice = re.fullmatch(
             r"(?:(?:(?:quero pagar|vou pagar|prefiro|pagar|pagamento) )?"
             r"(?P<cash>[àa] vista)|(?:(?:quero pagar|vou pagar|prefiro|pagar|quero) )?"
             r"(?:parcelado|parcelar))[.!]?",
             text,
         )
-        previous = metadata.get("fastcollect_modality")
-        if not choice and not isinstance(previous, dict):
+        direct_simulation = re.fullmatch(
+            r"(?:quero |pode )?simular (?:o pagamento parcelado )?(?:em )?"
+            r"([1-9][0-9]{0,2})\s*(?:x|vezes|pagamentos|parcelas) "
+            r"(?:no|por|via) boleto[.!?]?",
+            text,
+        )
+        previous = metadata.get(
+            "payment_modality", metadata.get("fastcollect_modality")
+        )
+        if not choice and not direct_simulation and not isinstance(previous, dict):
             return None
         scope = portfolio_context(runtime)
-        if not scope or scope[0] != 5:
+        if not scope or scope[0] not in {2, 5}:
+            return None
+        if direct_simulation and scope[0] != 2:
+            return None
+        if scope[0] == 2 and choice and choice["cash"]:
             return None
         required = {"okf_read", "generate_payment_offer"}
         allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
@@ -481,7 +493,8 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return None
         session = sessions.read(key)
         if (
-            not payment_quote.fastcollect_web_demo(session)
+            session.get("portfolio_scope_id") != scope[0]
+            or session.get("name_context") != {"provided": True, "source": "form"}
             or session.get("portfolio_tenant_id") != scope[1]
             or not session.get("identity_verified")
             or session.get("unbound_session")
@@ -489,10 +502,15 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             or session.get("agreements")
         ):
             return None
-        if choice:
-            kind = "cash" if choice["cash"] else "installment"
+        if choice or direct_simulation:
+            kind = "cash" if choice and choice["cash"] else "installment"
             options = payment_options(session, kind)
             if not options:
+                return None
+            if direct_simulation and (
+                "boleto" not in options["methods"]
+                or not 2 <= int(direct_simulation[1]) <= options["installments"]
+            ):
                 return None
             with sessions.transaction(key) as current:
                 if (
@@ -501,13 +519,28 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 ):
                     return None
                 current["receipts"][options["policy_path"]] = options["receipt"]
+            if direct_simulation:
+                return self._call_payment(
+                    {
+                        "payment_type": kind,
+                        "method": "boleto",
+                        "policy_path": options["policy_path"],
+                        "installments": int(direct_simulation[1]),
+                    }
+                )
             return {
                 "jump_to": "end",
                 "messages": [
                     AIMessage(
                         content=modality_reply(options),
                         response_metadata={"finish_reason": "stop"},
-                        additional_kwargs={"fastcollect_modality": options},
+                        additional_kwargs={
+                            (
+                                "payment_modality"
+                                if scope[0] == 2
+                                else "fastcollect_modality"
+                            ): options,
+                        },
                     )
                 ],
             }
@@ -532,14 +565,10 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             method = confirmed[1]
             count = 1
         else:
-            confirmed = re.fullmatch(
-                r"(?:em )?([1-9][0-9]{0,2})(?:\s*(?:x|vezes|pagamentos|parcelas))?[.!]?",
-                text,
-            )
-            if not confirmed or len(methods) != 1:
+            count = self._installment_count(text, scope[0])
+            if count is None or len(methods) != 1:
                 return None
             method = methods[0]
-            count = int(confirmed[1])
             if not 2 <= count <= previous["installments"]:
                 return None
         return self._call_payment(
@@ -550,6 +579,24 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 "installments": count,
             }
         )
+
+    @staticmethod
+    def _installment_count(text: str, scope_id: int) -> int | None:
+        numeric = re.fullmatch(
+            r"(?:em )?([1-9][0-9]{0,2})(?:\s*(?:x|vezes|pagamentos|parcelas))?[.!]?",
+            text,
+        )
+        if numeric:
+            return int(numeric[1])
+        if scope_id == 2:
+            named = re.fullmatch(
+                r"(?:(?:pode ser|prefiro|quero) )?(?:em )?(dois|duas|tr[eê]s)"
+                r" (?:vezes|pagamentos|parcelas)[.!]?",
+                text,
+            )
+            if named:
+                return 3 if named[1].startswith("tr") else 2
+        return None
 
     @staticmethod
     def _call_payment(args: dict) -> dict[str, Any]:
