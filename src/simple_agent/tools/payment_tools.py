@@ -30,6 +30,7 @@ from simple_agent.services.payment_quote import (
     demo_cash_discount_authorized,
     direct_demo_consent,
     fastcollect_web_demo,
+    remember_cash_negotiation,
 )
 from simple_agent.services.payment_policy import (
     validate_requested_payment_policy,
@@ -177,7 +178,7 @@ def generate_payment_offer(
                     and (percent := money(discount_percentage))
                     and not demo_cash_discount_authorized(
                         runtime.state.get("messages", []),
-                        state.get("pending_payment_quote"),
+                        state,
                         percent,
                         method,
                     )
@@ -338,6 +339,15 @@ def generate_payment_offer(
                     "requested_discount": requested_discount,
                 }
             if not accepted and not direct:
+                if fastcollect_demo and payment_type == "cash":
+                    remember_cash_negotiation(
+                        state,
+                        policy_path,
+                        method,
+                        reviewing=requested_discount is not None,
+                    )
+                elif payment_type != "cash":
+                    state.pop("cash_negotiation", None)
                 return _json(
                     {
                         "created": False,
@@ -358,6 +368,7 @@ def generate_payment_offer(
             payment = _create_payment(state, agreement, method, 1)
             if not payment.get("created"):
                 raise _CompositeError(payment.get("reason"))
+            state.pop("cash_negotiation", None)
             return _json(
                 {
                     "created": True,

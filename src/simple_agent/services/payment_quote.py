@@ -121,20 +121,54 @@ def fastcollect_web_demo(session: dict) -> bool:
     }
 
 
-def cash_discount_request(text: str) -> dict | None:
+def negotiation_revision(text: str) -> str:
+    return re.sub(r"^(?:mudei de ideia|na verdade|pensando melhor)[, ]+", "", text)
+
+
+def allows_contextual_discount(messages, saved: dict) -> bool:
+    if not saved.get("reviewing_discount"):
+        return False
+    human = (msg for msg in reversed(messages) if msg.type == "human")
+    next(human, None)
+    acknowledgements = {"ok", "sim", "aceito", "entendi", "beleza", "tudo bem", "certo"}
+    previous = next(
+        (
+            text
+            for msg in human
+            if (text := reply_text(msg.content).strip(" .!?")) not in acknowledgements
+        ),
+        "",
+    )
+    return not re.search(
+        r"\b(?:dia|data|vence|vencimento|valor|reais|parcelas?)\b", previous
+    )
+
+
+def cash_discount_request(text: str, *, contextual: bool = False) -> dict | None:
     """Read a single explicit percentage from a request, never from model text."""
     request = re.fullmatch(
         r"(?:(?P<preface>se eu pagar [àa] vista)"
         r"(?: (?:no|via|por) (?P<preface_method>pix|boleto))?, )?"
-        r"(?:(?:quero(?: pagar)?|posso(?: pagar)?|consigo|tenho|tem|pode simular) )?"
+        r"(?:(?:quero(?: pagar)?|posso(?: pagar)?|consigo|consegue|tenho|tem|pode simular"
+        r"|e se (?:for|fosse|ficar)|e com|fechamos em|d[áa] (?:pra|para)(?: fazer)?) )?"
         r"(?:(?P<cash_prefix>[àa] vista)(?: com)? )?(?:desconto de )?"
-        r"(?P<percent>[0-9]{1,3}(?:[,.][0-9]{1,2})?) ?%(?: de desconto)?"
+        r"(?P<percent>[0-9]{1,3}(?:[,.][0-9]{1,2})?)(?: ?%| por cento)(?: de desconto)?"
         r"(?P<cash_suffix> [àa] vista)?"
         r"(?: (?:no|via|por) (?P<method>pix|boleto))?[.!?]?"
         r"(?: s[oó] quero consultar a condi[çc][ãa]o por enquanto[.!]?)?",
-        text,
+        negotiation_revision(text),
     )
     if not request:
+        implied = contextual and re.fullmatch(
+            r"e se (?:for|fosse|ficar) ([0-9]{1,3}(?:[,.][0-9]{1,2})?)[.!?]?",
+            negotiation_revision(text),
+        )
+        if implied and Decimal(implied[1].replace(",", ".")) <= 100:
+            return {
+                "cash": False,
+                "method": None,
+                "percent": implied[1].replace(",", "."),
+            }
         return None
     method = request["method"] or request["preface_method"]
     if request["preface_method"] and request["preface_method"] != method:
@@ -150,9 +184,51 @@ def cash_discount_request(text: str) -> dict | None:
 
 def cash_method_choice(text: str) -> str | None:
     match = re.fullmatch(
-        r"(?:(?:prefiro|quero|pode ser) )?(?:(?:no|via) )?(pix|boleto)[.!]?", text
+        r"(?:(?:prefiro|quero|pode ser|(?:troca|trocar|muda|mude|mudar) (?:pra|para)) )?"
+        r"(?:(?:o|no|via) )?(pix|boleto)(?:,? (?:por favor|pfv))?[.!?]?",
+        negotiation_revision(text),
     )
     return match[1] if match else None
+
+
+def cash_negotiation(session: dict) -> dict:
+    """Get the selected cash terms only while their policy receipt is valid."""
+    context = session.get("cash_negotiation")
+    if (
+        not isinstance(context, dict)
+        or not fastcollect_web_demo(session)
+        or not session.get("fastcollect_principal_demo")
+        or not session.get("identity_verified")
+        or session.get("unbound_session")
+        or session.get("agreements")
+        or context.get("method") not in {"pix", "boleto"}
+        or not isinstance(context.get("receipt"), dict)
+        or context["receipt"].get("snapshot_id") != session.get("snapshot_id")
+        or context["receipt"]
+        != session.get("receipts", {}).get(context.get("policy_path"))
+    ):
+        return {}
+    return context
+
+
+def remember_cash_negotiation(
+    session: dict, path: str, method: str, *, reviewing: bool
+):
+    receipt = session.get("receipts", {}).get(path)
+    if receipt and session.get("fastcollect_principal_demo"):
+        session["cash_negotiation"] = {
+            "method": method,
+            "policy_path": path,
+            "receipt": receipt,
+            "reviewing_discount": reviewing,
+        }
+
+
+def clear_cash_negotiation(session: dict) -> None:
+    if session.pop("cash_negotiation", None):
+        pending = session.get("pending_payment_quote") or {}
+        if pending.get("offer", {}).get("payment_type") == "cash":
+            session.pop("pending_payment_quote", None)
 
 
 def cash_discount_inquiry(text: str) -> re.Match | None:
@@ -177,7 +253,7 @@ def cash_quote_method(pending, metadata) -> str | None:
 
 
 def demo_cash_discount_authorized(
-    messages, pending, percent: Decimal, method: str
+    messages, session, percent: Decimal, method: str
 ) -> bool:
     """A model may only forward a requested percentage or replay an accepted quote."""
     history = iter(reversed(messages))
@@ -187,11 +263,17 @@ def demo_cash_discount_authorized(
     previous = next((message for message in history if message.type == "ai"), None)
     context = previous.additional_kwargs if previous is not None else {}
     text = reply_text(human.content)
+    pending = session.get("pending_payment_quote")
+    saved = cash_negotiation(session)
     cash = context.get("payment_modality", {}).get("payment_type") == "cash"
-    prior_method = context.get("cash_discount_method") or cash_quote_method(
-        pending, context
+    prior_method = (
+        context.get("cash_discount_method")
+        or cash_quote_method(pending, context)
+        or saved.get("method")
     )
-    if request := cash_discount_request(text):
+    if request := cash_discount_request(
+        text, contextual=allows_contextual_discount(messages, saved)
+    ):
         if cash or request["cash"] or prior_method:
             return Decimal(request["percent"]) == percent and (
                 request["method"] or prior_method
@@ -278,7 +360,7 @@ NO_MORE_OFFERS = re.compile(
     r"continuar (?:a |esta |essa )?negociacao|alternativas|contrapropostas?|ofertas|propostas|condicoes|opcoes|"
     r"(?:outr[ao]s?|nov[ao]s?|nenhuma?) (?:condic(?:ao|oes)|propostas?|ofertas?|opcoes|opcao|alternativas?))"
     r"|(?:pode|quero|prefiro) (?:encerrar|parar) (?:a |esta |essa )?negociacao)"
-    r"(?: (?:por enquanto|agora|hoje))?(?:,? (?:por favor|obrigad[oa]))?(?=[.!;,]|$)"
+    r"(?: (?:por enquanto|por hoje|agora|hoje))?(?:,? (?:por favor|obrigad[oa]))?(?=[.!;,]|$)"
 )
 
 

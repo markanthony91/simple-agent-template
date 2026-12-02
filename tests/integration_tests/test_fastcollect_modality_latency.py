@@ -403,6 +403,79 @@ def test_fastcollect_resume_discount_after_ack(
 
 
 @pytest.mark.parametrize(
+    "method,change,proposal_text,expected_method",
+    [
+        ("boleto", None, "e se for 20?", "boleto"),
+        ("pix", None, "e com 20% de desconto?", "pix"),
+        ("boleto", "Troca para o Pix, por favor.", "20%", "pix"),
+        ("pix", None, "20% via boleto", "boleto"),
+    ],
+)
+def test_fastcollect_keeps_cash_terms_after_an_interruption(
+    setup, method, change, proposal_text, expected_method
+):
+    side_reply = say("O horário de atendimento depende do canal escolhido.")
+    model = CountingModel(responses=[side_reply])
+    key = "discount-after-interruption"
+    turn = setup(days=60, policy=PRINCIPAL_DEMO_POLICY, principal_demo=True)(
+        key, model, optimize=True
+    )
+    assert "40%" in turn(f"41% à vista via {method}").content
+    assert turn("Qual é o horário de atendimento?").content == side_reply.content
+    if change:
+        turn(change)
+    quote = turn(proposal_text)
+    assert expected_method in quote.content.casefold()
+    assert "R$ 960,00" in quote.content and "R$ 240,00" in quote.content
+    assert_no_financial_action(key)
+    assert f"DUMMY-{expected_method.upper()}-" in turn("Aceito").content
+
+
+@pytest.mark.parametrize(
+    "end",
+    ["Prefiro encerrar a negociação por hoje", "Na verdade, quero parcelar", None],
+)
+def test_fastcollect_interruption_never_authorizes_a_stale_quote(setup, end):
+    model = CountingModel(responses=[say("O horário de atendimento depende do canal.")])
+    key = "old-cash-quote"
+    turn = setup(days=60, policy=PRINCIPAL_DEMO_POLICY, principal_demo=True)(
+        key, model, optimize=True
+    )
+    assert turn("10% à vista via boleto").additional_kwargs.get("payment_quote_id")
+    assert "40%" in turn("41%").content
+    if end:
+        turn(end)
+    turn("Qual é o horário de atendimento?")
+    turn("Aceito")
+    assert_no_financial_action(key)
+    assert not SessionStore().read(key).get("pending_payment_quote")
+    if end:
+        assert not turn("e se for 20?").additional_kwargs.get("payment_quote_id")
+        assert not SessionStore().read(key).get("cash_negotiation")
+
+
+@pytest.mark.parametrize("scenario", ["date", "unsupported_method"])
+def test_fastcollect_requires_units_or_a_valid_method_when_ambiguous(setup, scenario):
+    policy = PRINCIPAL_DEMO_POLICY
+    if scenario == "unsupported_method":
+        policy = policy.replace("cash: [pix, boleto]", "cash: [boleto]")
+    model = CountingModel(responses=[say("Pode esclarecer o que quis dizer?")])
+    key = "ambiguous-cash-terms"
+    turn = setup(days=60, policy=policy, principal_demo=True)(key, model, optimize=True)
+    assert "40%" in turn("41% à vista via boleto").content
+    if scenario == "date":
+        turn("Em qual dia vence?")
+        turn("Ok")
+    else:
+        turn("Prefiro Pix")
+    assert not turn("e se for 20?").additional_kwargs.get("payment_quote_id")
+    assert not SessionStore().read(key).get("pending_payment_quote")
+    assert_no_financial_action(key)
+    if scenario == "date":
+        assert "R$ 960,00" in turn("20%").content
+
+
+@pytest.mark.parametrize(
     "split,message,quantity,schedule",
     [
         (False, "Quero simular em 2 vezes no boleto.", 2, ["625.00", "625.00"]),
