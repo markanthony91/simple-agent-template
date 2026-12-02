@@ -282,9 +282,54 @@ def test_fastcollect_principal_demo_blocks_an_unrequested_model_discount(setup):
     turn = run(key, model, optimize=True)
     turn("Quero pagar à vista")
     reply = turn("Quais são minhas opções?").content
-    assert "informe qual percentual" in reply
+    assert "percentual de desconto que você tenha solicitado" in reply
+    assert "?" not in reply
     assert "pending_payment_quote" not in SessionStore().read(key)
     assert_no_financial_action(key)
+
+
+def test_fastcollect_rogerio_asks_about_discount_then_states_the_percentage(setup):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "rogerio-discount"
+    turn = setup(days=60, policy=PRINCIPAL_DEMO_POLICY, principal_demo=True)(
+        key, model, optimize=True
+    )
+    assert "prefere Pix ou boleto" in turn("Quero a vista").content
+    original = turn("Boleto").content
+    assert "R$ 1.200,00" in original and "DUMMY-" not in original
+    reply = turn("Quero desconto").content
+    assert "boleto" in reply and "até 40%" in reply and "?" not in reply
+    assert_no_financial_action(key)
+
+    quote = turn("20%").content
+    assert "boleto" in quote and "R$ 960,00" in quote
+    assert "R$ 240,00" in quote and "DUMMY-" not in quote
+    assert_no_financial_action(key)
+    assert "DUMMY-BOLETO-" in turn("Aceito").content
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize("select_first", [True, False])
+def test_fastcollect_discount_refusal_keeps_the_same_method(setup, select_first):
+    model = CountingModel(responses=[say("unexpected model call")])
+    key = "discount-limit"
+    turn = setup(days=60, policy=PRINCIPAL_DEMO_POLICY, principal_demo=True)(
+        key, model, optimize=True
+    )
+    turn("Quero a vista")
+    if select_first:
+        turn("Boleto")
+        turn("Quero desconto")
+        refusal = turn("41%").content
+    else:
+        turn("Quero desconto")
+        assert "prefere Pix ou boleto" in turn("41%").content
+        refusal = turn("Boleto").content
+    assert "ultrapassa o limite" in refusal
+    assert_no_financial_action(key)
+    assert "R$ 960,00" in turn("20%").content
+    assert_no_financial_action(key)
+    assert model.calls == 0
 
 
 @pytest.mark.parametrize(

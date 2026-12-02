@@ -28,6 +28,7 @@ from simple_agent.services.installment_intent import (
 from simple_agent.services.payment_options import (
     INSTALLMENT_DATE_REPLY,
     METHOD_LABELS,
+    cash_discount_reply,
     installment_previews,
     modality_reply,
     payment_options,
@@ -159,7 +160,7 @@ def _direct_failure(reason: str, invite: bool) -> str:
         "policy_terms_undefined": "As condições da política ainda não foram definidas.",
         "principal_balance_unavailable": "Preciso confirmar o saldo do principal para calcular esse desconto.",
         "invalid_principal_balance": "Não consegui validar o saldo do principal para calcular esse desconto.",
-        "discount_request_required": "Para avaliar um desconto, informe qual percentual você quer consultar.",
+        "discount_request_required": "Só posso simular um percentual de desconto que você tenha solicitado.",
         "invalid_down_payment": "O valor de entrada informado não é válido para esse parcelamento. Nenhum acordo foi criado.",
         "down_payment_not_allowed": "A política não permite entrada para essa modalidade. Nenhum acordo foi criado.",
         "negotiated_amount_below_minimum": "O total negociado fica abaixo do mínimo permitido pela política. Nenhum acordo foi criado.",
@@ -472,7 +473,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
 
     def _payment_modality(self, runtime, text, metadata):
         choice = re.fullmatch(
-            r"(?:(?:(?:quero pagar|vou pagar|prefiro|pagar|pagamento) )?"
+            r"(?:(?:(?:quero(?: pagar)?|vou pagar|prefiro|pagar|pagamento) )?"
             r"(?P<cash>[àa] vista)|(?:(?:quero pagar|vou pagar|prefiro|pagar|quero) )?"
             r"(?:parcelado|parcelar))[.!]?",
             text,
@@ -515,12 +516,10 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         cash_discount = (
             payment_quote.cash_discount_request(text) if scope[0] == 5 else None
         )
-        if cash_discount and not (
-            cash_discount["cash"]
-            or (isinstance(previous, dict) and previous.get("payment_type") == "cash")
+        inquiry = payment_quote.cash_discount_inquiry(text) if scope[0] == 5 else None
+        if not (
+            choice or request or cash_discount or inquiry or isinstance(previous, dict)
         ):
-            cash_discount = None
-        if not (choice or request or cash_discount or isinstance(previous, dict)):
             return None
         if scope[0] == 2 and choice and choice["cash"]:
             return None
@@ -544,14 +543,37 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             or session.get("agreements")
         ):
             return None
+        pending = session.get("pending_payment_quote")
+        cash_method = metadata.get(
+            "cash_discount_method"
+        ) or payment_quote.cash_quote_method(pending, metadata)
         if not session.get("fastcollect_principal_demo"):
             cash_discount = None
+            inquiry = None
+        if cash_discount and not (
+            cash_discount["cash"]
+            or cash_method
+            or (isinstance(previous, dict) and previous.get("payment_type") == "cash")
+        ):
+            cash_discount = None
+        if (
+            inquiry
+            and "a vista" not in _normalize(text)
+            and (
+                previous_installment
+                or (
+                    pending
+                    and pending["offer"]["payment_type"] == "installment"
+                    and pending["offer"]["offer_id"] == metadata.get("payment_quote_id")
+                )
+            )
+        ):
+            return None
         queued_discount = (
             session.get("fastcollect_principal_demo")
             and metadata.get("cash_requested_discount") is not None
             and payment_quote.cash_method_choice(text) is not None
         )
-        pending = session.get("pending_payment_quote")
         date_pending = session.get("installment_due_date_pending")
         if (
             request
@@ -562,6 +584,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if (
             pending
             and not cash_discount
+            and not inquiry
             and not queued_discount
             and (not request or pending["offer"]["payment_type"] != "installment")
         ):
@@ -582,11 +605,13 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return self._modality_message(
                 INSTALLMENT_DATE_REPLY, {"installment_date_notice": True}
             )
-        if choice or cash_discount:
-            kind = "cash" if cash_discount or choice["cash"] else "installment"
+        if choice or cash_discount or inquiry:
+            kind = (
+                "cash" if cash_discount or inquiry or choice["cash"] else "installment"
+            )
             options = payment_options(session, kind)
             if not options:
-                if cash_discount:
+                if cash_discount or inquiry:
                     return self._modality_message(
                         "Não consegui validar a política do pagamento à vista."
                     )
@@ -598,9 +623,24 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 ):
                     return None
                 current["receipts"][options["policy_path"]] = options["receipt"]
+            cash_method = cash_method if cash_method in options["methods"] else None
+            if inquiry:
+                cash_method = inquiry["method"] or cash_method
+                if cash_method and cash_method not in options["methods"]:
+                    return self._modality_message(
+                        modality_reply(options), {"payment_modality": options}
+                    )
+                return self._modality_message(
+                    cash_discount_reply(session, options, cash_method),
+                    {
+                        "payment_modality": options,
+                        "cash_discount_method": cash_method,
+                        "cash_discount_inquiry": True,
+                    },
+                )
             if cash_discount:
                 percent = cash_discount["percent"]
-                method = cash_discount["method"]
+                method = cash_discount["method"] or cash_method
                 if not method and len(options["methods"]) == 1:
                     method = options["methods"][0]
                 if method in options["methods"]:
@@ -611,7 +651,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                             "policy_path": options["policy_path"],
                             "installments": 1,
                             "discount_percentage": percent,
-                        }
+                        },
+                        discount_context={
+                            "payment_modality": options,
+                            "cash_discount_method": method,
+                        },
                     )
                 return self._modality_message(
                     modality_reply(options),
@@ -661,7 +705,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if previous["payment_type"] != "cash":
             return None
         method = payment_quote.cash_method_choice(text)
-        if len(previous["methods"]) == 1 and payment_quote.entry_demo_acceptance(text):
+        if (
+            len(previous["methods"]) == 1
+            and not metadata.get("cash_discount_inquiry")
+            and payment_quote.entry_demo_acceptance(text)
+        ):
             method = previous["methods"][0]
         if method not in previous["methods"]:
             return None
@@ -673,11 +721,16 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 "installments": 1,
                 **(
                     {"discount_percentage": metadata["cash_requested_discount"]}
-                    if session.get("fastcollect_principal_demo")
-                    and "cash_requested_discount" in metadata
+                    if queued_discount
                     else {}
                 ),
+            },
+            discount_context={
+                "payment_modality": previous,
+                "cash_discount_method": method,
             }
+            if queued_discount
+            else None,
         )
 
     def _installment_reply(self, session, options, request, values_only):
@@ -775,12 +828,13 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         }
 
     @staticmethod
-    def _call_payment(args: dict) -> dict[str, Any]:
+    def _call_payment(args: dict, *, discount_context=None) -> dict[str, Any]:
         return {
             "jump_to": "tools",
             "messages": [
                 AIMessage(
                     content="",
+                    additional_kwargs=discount_context or {},
                     tool_calls=[
                         {
                             "name": "generate_payment_offer",
@@ -892,6 +946,25 @@ class DirectReplyMiddleware(AgentMiddleware):
                 "offer_terms_missing",
             }:
                 quote_metadata["payment_quote_refused"] = True
+                if payload.get("reason") == "policy_terms_exceeded":
+                    for message in reversed(state.get("messages", [])):
+                        if message.type == "human":
+                            break
+                        if message.type == "ai" and any(
+                            call["id"] == tool_message.tool_call_id
+                            for call in message.tool_calls
+                        ):
+                            quote_metadata.update(
+                                {
+                                    key: message.additional_kwargs[key]
+                                    for key in (
+                                        "payment_modality",
+                                        "cash_discount_method",
+                                    )
+                                    if key in message.additional_kwargs
+                                }
+                            )
+                            break
                 if payload.get("installment_limit"):
                     quote_metadata["installment_limit"] = payload["installment_limit"]
                 if declines:
@@ -1415,8 +1488,9 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     "uma entrada e o cliente aceitar o valor, chame-a novamente com o mesmo "
                     "prazo e meio e a entrada aceita. Quando created=true, o resumo final e o "
                     "pedido de e-mail já são apresentados pelo Runtime. Se o cliente perguntou "
-                    "sobre desconto, só afirme se há desconto depois do cálculo da ferramenta. "
-                    "Se for preciso escolher o meio antes do cálculo, pergunte pelo meio. "
+                    "sobre desconto, consulte a política. Um teto de desconto é um limite, "
+                    "e não uma taxa concedida. Comunique a condição definida pelo backend. "
+                    "Não sugira desconto, não peça percentual e nunca invente percentual. "
                     "A prévia e a pergunta de aceite são apresentadas pelo Runtime. "
                     "Nunca peça que o cliente digite uma frase específica de confirmação."
                 )
