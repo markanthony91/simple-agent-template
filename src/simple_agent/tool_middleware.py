@@ -20,7 +20,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import AIMessage, RemoveMessage, SystemMessage, ToolMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-from simple_agent.services import payment_quote
+from simple_agent.services import negotiation_presentation, payment_quote
 from simple_agent.services.installment_intent import (
     InstallmentIntent,
     installment_intent,
@@ -324,6 +324,28 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
         if result := self._payment_modality(runtime, text, metadata):
+            if (
+                result["jump_to"] == "end"
+                and isinstance(runtime.context, dict)
+                and runtime.context.get("fastcollect_conversation_pilot") is True
+            ):
+                reply = result["messages"][0]
+                properties = reply.additional_kwargs
+                if properties.get("payment_modality"):
+                    key = get_config().get("configurable", {}).get("thread_id")
+                    reply.content, style = negotiation_presentation.compose(
+                        runtime,
+                        SessionStore().read(key),
+                        text,
+                        reply.content,
+                        stage=(
+                            "discount"
+                            if properties.get("cash_discount_inquiry")
+                            else "options"
+                        ),
+                    )
+                    if style:
+                        properties["negotiation_style"] = style
             return result
         refused = metadata.get("payment_quote_refused")
         entry = (
@@ -893,7 +915,7 @@ class DirectReplyMiddleware(AgentMiddleware):
                 }
             return None
         # Reuse the same renderer and audit metadata for success and terminal failure.
-        result = self._tool_reply(latest, state)
+        result = self._tool_reply(latest, state, runtime)
         if result:
             return {**result, "jump_to": "end"}
         return None
@@ -905,9 +927,9 @@ class DirectReplyMiddleware(AgentMiddleware):
         messages = state.get("messages", [])
         if not messages or getattr(messages[-1], "type", None) != "tool":
             return None
-        return self._tool_reply(messages[-1], state)
+        return self._tool_reply(messages[-1], state, runtime)
 
-    def _tool_reply(self, tool_message, state):
+    def _tool_reply(self, tool_message, state, runtime):
         if getattr(tool_message, "name", None) not in DIRECT_REPLY_TOOLS:
             return None
         human = next(
@@ -932,6 +954,12 @@ class DirectReplyMiddleware(AgentMiddleware):
             if payload.get("simulated"):
                 offer = payload["offer"]
                 quote_metadata["payment_quote_id"] = offer["offer_id"]
+                if not declines:
+                    reply, style = negotiation_presentation.compose(
+                        runtime, session, last_text, reply, stage="quote"
+                    )
+                    if style:
+                        quote_metadata["negotiation_style"] = style
                 session = {**session, "offers": {offer["offer_id"]: offer}}
             elif payload.get("created"):
                 quote_metadata["payment_agreement_created"] = True

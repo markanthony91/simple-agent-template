@@ -35,7 +35,10 @@ def retryable(error, guard):
 
 
 def model_routes(request):
-    context = request.runtime.context
+    return routes_for_context(request.runtime.context)
+
+
+def routes_for_context(context):
     configured = context if isinstance(context, dict) else {}
     if "_runtime_llm_routes" in configured:
         routes = configured["_runtime_llm_routes"]
