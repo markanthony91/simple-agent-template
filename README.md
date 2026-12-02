@@ -1,4 +1,13 @@
-# Agent Runtime — OKF simulator (0.22.22)
+# Agent Runtime — OKF simulator (0.22.23)
+
+## 0.22.23 — abertura do chat UseDigi
+
+Com o nome informado no formulário, a primeira mensagem que contém apenas
+uma saudação recebe uma resposta redigida pelo modelo conforme o Workflow.
+Se o primeiro rascunho pedir dados de identificação, o Runtime solicita uma
+nova redação e entrega apenas uma resposta que passe pela checagem. A
+validação de identidade para consultar o próprio contrato segue o fluxo
+da carteira.
 
 ## 0.22.22 — contexto de negociação na sessão FastCollect
 
