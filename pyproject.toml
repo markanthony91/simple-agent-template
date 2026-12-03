@@ -1,6 +1,6 @@
 [project]
 name = "simple-agent-template"
-version = "0.22.28"
+version = "0.22.29"
 description = "Minimal LangChain agent template for LangGraph deployment"
 readme = "README.md"
 requires-python = ">=3.12"
