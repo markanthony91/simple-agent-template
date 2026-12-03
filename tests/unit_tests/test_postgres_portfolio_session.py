@@ -280,6 +280,47 @@ def test_only_the_authenticated_fastcollect_demo_keeps_a_matching_principal(
     assert "fastcollect_demo_principal_balance" not in state["fixture"]
 
 
+@pytest.mark.parametrize("name_provided,display", [(True, "Lia"), (False, "CLIENTE")])
+def test_authenticated_workflow_demo_creates_a_session_without_debt(
+    monkeypatch,
+    name_provided,
+    display,
+):
+    db = FakeDB()
+    monkeypatch.setenv("SESSION_DATABASE_URL", "postgresql://synthetic")
+    monkeypatch.setattr(
+        module, "_pool", lambda _: SimpleNamespace(connection=lambda: nullcontext(db))
+    )
+    monkeypatch.setattr(
+        module.PersistentOKFStore,
+        "active_bundle_id",
+        lambda _: pytest.fail("Demonstração não deve precisar de um snapshot"),
+    )
+    monkeypatch.setattr(
+        module.SimulatorStore,
+        "for_portfolio",
+        lambda _: pytest.fail("Demonstração não deve carregar dívida"),
+    )
+    store = module.PostgresSessionStore()
+    values = dict(
+        demo_profile={"full_name": "Lia de Teste"},
+        name_provided=name_provided,
+        authenticated_fastcollect_demo=True,
+        demo_cpf_step=True,
+    )
+    assert store.ensure_portfolio("chat-demo", 5, "tenant-demo", **values)
+    state = db.row["state"]
+    assert state["unbound_session"]
+    assert state["fastcollect_demo_cpf_step"] == "not_requested"
+    assert state["fastcollect_demo_display_name"] == display
+    assert state["snapshot_id"] is None and "fixture" not in state
+    assert db.row["debt_id"] is None and db.row["customer_id"] is None
+    assert state["identity_verified"] is False and state["payments"] == {}
+    state["fastcollect_demo_cpf_step"] = "completed"
+    assert not store.ensure_portfolio("chat-demo", 5, "tenant-demo", **values)
+    assert db.row["state"]["fastcollect_demo_cpf_step"] == "completed"
+
+
 def test_concurrent_first_sessions_share_one_connection_pool(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier

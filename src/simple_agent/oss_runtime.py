@@ -55,7 +55,10 @@ from simple_agent.raw_compiler_graph import graph as raw_graph
 from simple_agent.tools.payment_tools import send_voice_demo_email
 from simple_agent.services import replica_storage
 from simple_agent.services.channel_console import fastcollect_demo_chat_allowed
-from simple_agent.services.identity_policy import FASTCOLLECT_DEMO_CPF
+from simple_agent.services.identity_policy import (
+    FASTCOLLECT_DEMO_CPF,
+    FASTCOLLECT_DEMO_WORKFLOW,
+)
 from simple_agent.services.postgres_session_store import PostgresSessionStore
 from simple_agent.services.schema_lock import acquire_bootstrap_lock
 from simple_agent.services.portfolio_okf import (
@@ -735,22 +738,30 @@ async def thread_create(request):
         ):
             return _response({"detail": "invalid_demo_scope"}, 400)
         raw_profile = body["demo_profile"]
-        allow_fastcollect_cpf = (
+        workflow = context.get("active_workflow")
+        demo_workflow = (
+            isinstance(workflow, str)
+            and workflow.strip().partition("\n")[0].rstrip()
+            == FASTCOLLECT_DEMO_WORKFLOW
+        )
+        authenticated_fastcollect_demo = (
             str(scope["scope_id"]) == "5"
             and isinstance(raw_profile, dict)
-            and raw_profile.get("cpf") == FASTCOLLECT_DEMO_CPF
+            and (demo_workflow or raw_profile.get("cpf") == FASTCOLLECT_DEMO_CPF)
             and await fastcollect_demo_chat_allowed(
                 request.headers.get("x-zerai-demo-chat-authorization", ""),
                 metadata["assistant_id"],
             )
         )
+        demo_cpf_step = demo_workflow and authenticated_fastcollect_demo
         try:
             profile = DemoProfile.model_validate(
-                raw_profile, context={"fastcollect_demo_cpf": allow_fastcollect_cpf}
+                raw_profile,
+                context={"fastcollect_demo_cpf": authenticated_fastcollect_demo},
             )
         except ValidationError:
             return _response({"detail": "invalid_demo_profile"}, 400)
-        if portfolio_okf_configured():
+        if not demo_cpf_step and portfolio_okf_configured():
             try:
                 snapshot_id = active_snapshot(
                     int(scope["scope_id"]), scope["tenant_id"]
@@ -777,7 +788,8 @@ async def thread_create(request):
                             ),
                             name_provided=metadata.get("name_provided_before_chat")
                             is True,
-                            authenticated_fastcollect_demo=allow_fastcollect_cpf,
+                            authenticated_fastcollect_demo=authenticated_fastcollect_demo,
+                            demo_cpf_step=demo_cpf_step,
                         )
                     except (ValueError, OSError, KeyError):
                         return _response({"detail": "demo_fixture_unavailable"}, 503)
@@ -797,7 +809,8 @@ async def thread_create(request):
                 snapshot_id=snapshot_id,
                 demo_profile=profile.model_dump(mode="json", exclude_none=True),
                 name_provided=metadata.get("name_provided_before_chat") is True,
-                authenticated_fastcollect_demo=allow_fastcollect_cpf,
+                authenticated_fastcollect_demo=authenticated_fastcollect_demo,
+                demo_cpf_step=demo_cpf_step,
             )
         except (ValueError, OSError, KeyError):
             return _response({"detail": "demo_fixture_unavailable"}, 503)

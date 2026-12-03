@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from simple_agent import oss_runtime
 from simple_agent.services import channel_console
+from simple_agent.services.identity_policy import FASTCOLLECT_DEMO_WORKFLOW
 
 
 def test_demo_profile_validates_identity_fields():
@@ -40,9 +41,11 @@ def test_demo_profile_validates_identity_fields():
         ("12345678901", "5", "5", None, True, 400, False),
         ("12345678900", "5", "5", 5, True, 400, False),
         ("52998224725", "5", "5", None, True, 200, False),
+        ("52998224725", "5", "5", 5, True, 200, False),
         ("52998224725", "2", "2", None, True, 200, False),
     ],
 )
+@pytest.mark.parametrize("use_demo_workflow", [False, True])
 def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
     monkeypatch,
     cpf,
@@ -52,6 +55,7 @@ def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
     binding_matches,
     expected,
     binding_checked,
+    use_demo_workflow,
 ):
     assistant = "00000000-0000-4000-8000-000000000005"
     authorization = "Bearer " + "a" * 64
@@ -104,7 +108,10 @@ def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
         "_assistant",
         lambda *_args: {
             "context": {
-                "portfolio_context": {"scope_id": assistant_scope, "tenant_id": "demo"}
+                "portfolio_context": {"scope_id": assistant_scope, "tenant_id": "demo"},
+                "active_workflow": FASTCOLLECT_DEMO_WORKFLOW + "\n\nDemonstração"
+                if use_demo_workflow
+                else "# Workflow operacional",
             }
         },
     )
@@ -130,6 +137,7 @@ def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
                 headers=headers,
                 json={
                     "scope_id": 5,
+                    "active_workflow": FASTCOLLECT_DEMO_WORKFLOW,
                     "metadata": {
                         "assistant_id": assistant,
                         "zerai_scope_id": route_scope,
@@ -147,12 +155,17 @@ def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
 
     response = asyncio.run(create())
     assert response.status_code == expected
-    assert len(requests) == int(binding_checked)
+    assert len(requests) == int(
+        binding_checked
+        or (use_demo_workflow and assistant_scope == "5" and m2m_scope is not None)
+    )
     if expected == 200:
         assert len(inserts) == len(pinned) == 1
         assert pinned[0][0][1:] == (int(assistant_scope), "demo")
         assert pinned[0][1]["demo_profile"]["cpf"] == cpf
-        assert pinned[0][1]["authenticated_fastcollect_demo"] == (cpf == "12345678901")
+        authenticated = m2m_scope == 5 and (cpf == "12345678901" or use_demo_workflow)
+        assert pinned[0][1]["authenticated_fastcollect_demo"] == authenticated
+        assert pinned[0][1]["demo_cpf_step"] == (use_demo_workflow and authenticated)
     else:
         assert not inserts and not pinned
         assert response.json()["detail"] in {
