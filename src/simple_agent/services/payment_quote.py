@@ -110,12 +110,8 @@ def workflow_installment_preview(
     workflow = context.get("active_workflow") if isinstance(context, dict) else None
     if offer["payment_type"] != "installment" or not isinstance(workflow, str):
         return None
-    blocks = INSTALLMENT_QUOTE_BLOCK.findall(workflow)
-    if len(blocks) != 1:
-        return None
-    template = blocks[0].strip()
-    placeholder = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
-    if set(placeholder.findall(template)) != {"installment_terms", "total_amount"}:
+    template = workflow_quote_template(workflow)
+    if template is None:
         return None
 
     amounts = [brl(amount) for amount in offer["installment_schedule"]]
@@ -128,11 +124,30 @@ def workflow_installment_preview(
         f"{sum(1 for _ in payments)}x de {amount}"
         for amount, payments in groupby(amounts)
     )
-    values = {
-        "installment_terms": terms,
-        "total_amount": brl(offer["negotiated_amount"]),
-    }
-    rendered = placeholder.sub(lambda match: values[match[1]], template)
+    return render_workflow_quote(template, terms, brl(offer["negotiated_amount"]))
+
+
+_QUOTE_PLACEHOLDER = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
+
+
+def workflow_quote_template(workflow: str | None) -> str | None:
+    if not isinstance(workflow, str):
+        return None
+    blocks = INSTALLMENT_QUOTE_BLOCK.findall(workflow)
+    if len(blocks) != 1:
+        return None
+    template = blocks[0].strip()
+    if set(_QUOTE_PLACEHOLDER.findall(template)) != {
+        "installment_terms",
+        "total_amount",
+    }:
+        return None
+    return template
+
+
+def render_workflow_quote(template: str, terms: str, total: str) -> str | None:
+    values = {"installment_terms": terms, "total_amount": total}
+    rendered = _QUOTE_PLACEHOLDER.sub(lambda match: values[match[1]], template)
     if "{{" in rendered or "}}" in rendered:
         return None
     return rendered
