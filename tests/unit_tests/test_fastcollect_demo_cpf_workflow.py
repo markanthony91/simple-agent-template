@@ -55,6 +55,8 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
     interpreted = []
 
     def classify(_context, _instruction, data, **_kwargs):
+        if "fala" in data:
+            return "SEM_ESCOLHA"
         interpreted.append(data["resposta"])
         return "ACEITE"
 
@@ -246,6 +248,8 @@ def test_demo_summary_requires_pending_acceptance_and_valid_email(
     interpreted = []
 
     def undecided(_context, _instruction, data, **_kwargs):
+        if "fala" in data:
+            return "SEM_ESCOLHA"
         interpreted.append(data["resposta"])
         if data["resposta"] == "eu topo":
             raise TimeoutError("model unavailable")
@@ -306,3 +310,76 @@ def test_demo_free_text_consent_does_not_apply_to_changed_installments(
     assert demo_summary.CONDITIONS[2] in response
     assert "e-mail" not in response
     assert sessions.read(key)["fastcollect_demo_summary"]["status"] == "offered"
+
+
+@pytest.mark.parametrize(
+    "phrase,classification,installments",
+    [
+        ("quero pagar em 2x", "SEM_ESCOLHA", 2),
+        ("parcelado em 2 vezes", "BOLETO_2", 2),
+        ("posso pagar em 2 vezes?", "BOLETO_2", 2),
+        ("só fecho se for em duas vezes", "BOLETO_2", 2),
+        ("pagar a vista", "PIX", 1),
+        ("quero dividir em cinco", "FORA_DAS_OPCOES", 0),
+        ("não sei, pode ser PIX ou boleto", "SEM_ESCOLHA", None),
+        ("quero um desconto", "BOLETO_2 com desconto", None),
+        ("queria fazer em dois boletos", None, None),
+    ],
+)
+def test_demo_registers_payment_choice_in_free_language(
+    tmp_path, monkeypatch, phrase, classification, installments
+):
+    sessions = SessionStore(tmp_path)
+    key = "demo-free-form-choice"
+    sessions.ensure_unbound(key, 5, "fastcollect")
+    with sessions.transaction(key) as state:
+        state.update(
+            portfolio_scope_id=5,
+            fastcollect_demo_cpf_step="completed",
+            fastcollect_demo_display_name="CLIENTE",
+        )
+    monkeypatch.setattr(demo_summary, "SessionStore", lambda: sessions)
+    classified = []
+
+    def classify(_context, _instruction, data, **_kwargs):
+        classified.append(data["fala"])
+        if classification is None:
+            raise TimeoutError("modelo indisponível")
+        return classification
+
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    dispatched = []
+
+    def dispatch(_path, payload, *, scope_id):
+        assert scope_id == 5
+        dispatched.append(payload)
+        return {"status": "accepted", "provider_id": "test-provider"}
+
+    monkeypatch.setattr(demo_summary, "request_json", dispatch)
+    reply = demo_summary.demo_summary_reply
+
+    offer = reply([HumanMessage(content=phrase)], key, context={})
+    assert classified == ([] if phrase == "quero pagar em 2x" else [phrase.casefold()])
+    if not installments:
+        assert offer == (demo_summary.SELECT_CONDITION if installments == 0 else None)
+        assert "fastcollect_demo_summary" not in sessions.read(key)
+        assert not dispatched
+        return
+
+    assert demo_summary.CONDITIONS[installments] in offer
+    saved = sessions.read(key)["fastcollect_demo_summary"]
+    assert saved["status"] == "offered"
+    assert saved["installments"] == installments
+    assert not dispatched
+
+    summary = reply(
+        [AIMessage(content=offer), HumanMessage(content="ok")], key, context={}
+    )
+    assert demo_summary.CONDITIONS[installments] in summary
+    assert "e-mail" in summary
+    assert not dispatched
+    assert (
+        reply([HumanMessage(content="cliente@example.test")], key)
+        == demo_summary.SENT_REPLY
+    )
+    assert [item["installments"] for item in dispatched] == [installments]

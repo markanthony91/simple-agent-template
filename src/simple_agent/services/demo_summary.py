@@ -5,6 +5,13 @@ from uuid import NAMESPACE_URL, uuid5
 
 from simple_agent.services import negotiation_presentation
 from simple_agent.services.channel_console import ChannelConsoleError, request_json
+from simple_agent.services.demo_workflow import (
+    DEFAULT_CONDITIONS,
+    DEFAULT_TOTAL_CENTS,
+    AUTHORIZED_CONDITIONS,
+    demo_conditions,
+    demo_quote,
+)
 from simple_agent.services.identity_policy import (
     fastcollect_demo_cpf_step,
     normalized_name,
@@ -19,9 +26,7 @@ from simple_agent.services.payment_quote import (
 from simple_agent.services.session_store import SessionStore
 
 CONDITIONS = {
-    1: "À vista por PIX, em 1 pagamento de R$ 1.200,00.",
-    2: "Parcelado por boleto, em 2 pagamentos de R$ 600,00.",
-    3: "Parcelado por boleto, em 3 pagamentos de R$ 400,00.",
+    count: terms.description(count) for count, terms in DEFAULT_CONDITIONS.items()
 }
 SELECT_CONDITION = "Você prefere pagar à vista por PIX ou em 2 ou 3 vezes por boleto?"
 ADDRESS = re.compile(
@@ -59,6 +64,8 @@ def _requested_installments(text: str, default_boleto: int = 3) -> int | None:
     )
     if intent and intent.kind == "choose":
         count = intent.counts[0]
+        if count == 1:
+            return 1 if intent.method != "boleto" else 0
         return count if count in (2, 3) and intent.method != "pix" else 0
     prefix = r"(?:(?:quero|prefiro|pode ser)(?: pagar)? )?"
     if re.fullmatch(
@@ -76,11 +83,15 @@ def _offer_text(installments: int) -> str:
     return f"O total é de R$ 1.200,00. {CONDITIONS[installments]} Podemos seguir com essa condição?"
 
 
-def _matches_offer(message, installments: int) -> bool:
+def _presented_offer(summary: dict) -> str:
+    return summary.get("presentation") or _offer_text(summary["installments"])
+
+
+def _matches_offer(message, summary: dict) -> bool:
     return (
         message is not None
         and message.type == "ai"
-        and reply_text(message.content) == reply_text(_offer_text(installments))
+        and reply_text(message.content) == reply_text(_presented_offer(summary))
     )
 
 
@@ -95,11 +106,30 @@ def demo_summary_reply(
     if fastcollect_demo_cpf_step(state) != "completed":
         return None
     address = ADDRESS.fullmatch(message)
+    workflow = (context or {}).get("active_workflow")
+    policy_from_workflow = bool(AUTHORIZED_CONDITIONS.search(workflow or ""))
+    if not address and policy_from_workflow and "@" in message:
+        for separator in re.finditer(r"[,;.]\s+", message):
+            if address := ADDRESS.fullmatch(message[separator.end() :]):
+                message = message[: separator.start()].strip()
+                break
+    conditions = demo_conditions(workflow)
+    select_condition = (
+        SELECT_CONDITION
+        if set(conditions) == set(DEFAULT_CONDITIONS)
+        else "Qual dessas condições funcionaria para você? "
+        + " ".join(terms.description(count) for count, terms in conditions.items())
+        if conditions
+        else "As condições desta simulação estão indisponíveis no momento."
+    )
     displayed = state.get("fastcollect_demo_summary") or {}
     default_boleto = (
-        displayed.get("installments", 3) if displayed.get("choice") == "boleto" else 3
+        displayed.get("installments", 3)
+        if displayed.get("choice") == "boleto"
+        else max((count for count in conditions if count > 1), default=0)
     )
     requested = _requested_installments(message, default_boleto)
+    choice_text = message
     if not displayed and re.fullmatch(r"[0-9]{3}", message):
         # Preserve the user's choice while the fictitious CPF step is in progress.
         for previous in reversed(messages[:-1]):
@@ -107,27 +137,60 @@ def demo_summary_reply(
                 previous_text = reply_text(previous.content)
                 if CANCEL.search(previous_text):
                     break
-                if not previous_text.isdecimal() and (
-                    previous_choice := _requested_installments(previous_text)
-                ):
+                if previous_text.isdecimal():
+                    continue
+                if previous_choice := _requested_installments(previous_text):
                     requested = previous_choice
                     break
+                if choice_text == message:
+                    choice_text = previous_text
     accepted = _accepts(message)
-    if not (displayed or requested is not None or accepted or "@" in message):
-        return None
     previous = messages[-2] if len(messages) > 1 else None
+    previous_offer = displayed.get("status") == "offered" and _matches_offer(
+        previous, displayed
+    )
     # Interpret the response outside the transaction and recheck the quote before accepting it.
     semantic_acceptance = (
         not accepted
         and context is not None
         and requested is None
         and "@" not in message
-        and displayed.get("status") == "offered"
-        and _matches_offer(previous, displayed["installments"])
+        and previous_offer
         and negotiation_presentation.interprets_explicit_acceptance(
             context, message, scope_id=5
         )
     )
+    interpreted_choice = None
+    if (
+        context is not None
+        and requested is None
+        and not accepted
+        and not semantic_acceptance
+        and not CANCEL.search(message)
+        and displayed.get("status") not in {"sent", "failed", "sending"}
+    ):
+        offer_count = displayed["installments"] if previous_offer else None
+        intent = negotiation_presentation.interpret_demo_payment_choice(
+            context, choice_text, offer_count=offer_count
+        )
+        if (
+            offer_count is not None
+            and intent == f"ACEITE_{offer_count}"
+            and not re.search(
+                r"\?|\b(?:n[aã]o|nem|nunca|mas|por[eé]m|se|caso|desde que)\b", message
+            )
+        ):
+            semantic_acceptance = True
+        interpreted_choice = {
+            "PIX": 1,
+            "BOLETO": default_boleto,
+            "BOLETO_2": 2,
+            "BOLETO_3": 3,
+            "FORA_DAS_OPCOES": 0,
+        }.get(intent)
+        requested = interpreted_choice
+    if not (displayed or requested is not None or accepted or "@" in message):
+        return None
     with session_store.transaction(key) as session:
         if fastcollect_demo_cpf_step(session) != "completed":
             return None
@@ -142,33 +205,82 @@ def demo_summary_reply(
                 )
             return None
         if requested is not None:
-            if requested == 0:
+            if interpreted_choice is not None and summary != displayed:
+                return _presented_offer(summary) if status == "offered" else None
+            alternative = ""
+            if (
+                requested == 0
+                and conditions
+                and AUTHORIZED_CONDITIONS.search(workflow or "")
+            ):
+                parsed = installment_intent(
+                    normalized_name(message).strip(" .!?"),
+                    awaiting_count=True,
+                    installment_context=True,
+                    date_pending=False,
+                )
+                if parsed and parsed.kind == "choose":
+                    count = parsed.counts[0]
+                    if count in conditions:
+                        requested = count
+                    elif count > 1:
+                        requested = max(conditions)
+                    if requested in conditions:
+                        alternative = (
+                            "Para esse pedido, a condição disponível é a seguinte. "
+                        )
+            if requested not in conditions:
                 session.pop("fastcollect_demo_summary", None)
+                if not conditions:
+                    return (
+                        "As condições desta simulação estão indisponíveis no momento."
+                    )
                 return SELECT_CONDITION
-            session["fastcollect_demo_summary"] = {
+            terms = conditions[requested]
+            quote = {
                 "status": "offered",
                 "choice": "pix" if requested == 1 else "boleto",
                 "installments": requested,
             }
-            return _offer_text(requested)
+            if terms.total_cents != DEFAULT_TOTAL_CENTS:
+                quote["total_cents"] = terms.total_cents
+            presentation = demo_quote(
+                workflow, terms, requested, session["fastcollect_demo_display_name"]
+            )
+            if alternative or presentation or terms.total_cents != DEFAULT_TOTAL_CENTS:
+                quote["presentation"] = alternative + (
+                    presentation
+                    or (
+                        f"O total é de {terms.total}. {terms.description(requested)} "
+                        "Podemos seguir com essa condição?"
+                    )
+                )
+            session["fastcollect_demo_summary"] = quote
+            return _presented_offer(quote)
         if status != "pending":
-            if status == "offered" and (accepted or semantic_acceptance or address):
-                count = summary["installments"]
-                if not (
-                    (accepted or (semantic_acceptance and summary == displayed))
-                    and _matches_offer(previous, count)
-                ):
-                    return _offer_text(count)
-                summary["status"] = "pending"
+            if status != "offered" or not (accepted or semantic_acceptance or address):
+                if CANCEL.search(message):
+                    session.pop("fastcollect_demo_summary", None)
+                return select_condition if accepted or address else None
+            count = summary["installments"]
+            if not (
+                (accepted or (semantic_acceptance and summary == displayed))
+                and _matches_offer(previous, summary)
+            ):
+                return _presented_offer(summary)
+            summary["status"] = "pending"
+            if not address:
+                if summary.get("presentation"):
+                    return (
+                        f"Perfeito, {session['fastcollect_demo_display_name']}. "
+                        "Qual e-mail você prefere usar para formalizarmos o resumo desta simulação?"
+                    )
                 return (
                     "Resumo da negociação\n"
                     "Valor total: R$ 1.200,00\n"
                     f"{CONDITIONS[count]}\n\n"
                     "Qual e-mail você prefere usar para receber o resumo?"
                 )
-            if CANCEL.search(message):
-                session.pop("fastcollect_demo_summary", None)
-            return SELECT_CONDITION if accepted or address else None
         if not address:
             if "@" in message:
                 return "Pode informar seu e-mail no formato nome@exemplo.com?"
@@ -190,6 +302,8 @@ def demo_summary_reply(
         # Previously accepted summaries already used the default count for their method.
         if "installments" in summary:
             payload["installments"] = summary["installments"]
+        if "total_cents" in summary:
+            payload["total_cents"] = summary["total_cents"]
     try:
         result = request_json("/api/engine/v1/demo-summary-email", payload, scope_id=5)
         sent = result.get("status") == "accepted" and bool(result.get("provider_id"))

@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.34)
+# Agent Runtime — OKF simulator (0.22.35)
+
+## 0.22.35 — proposta da demonstração FastCollect a partir do Workflow
+
+No escopo 5, o Runtime interpreta escolhas em linguagem livre e valida a
+tabela de condições autorizadas do Workflow. O bloco `installment-quote`
+formata a proposta registrada. O total e a quantidade de parcelas são
+preservados no resumo enviado pelo Canais.
 
 ## 0.22.34 — aceite em linguagem livre na demonstração FastCollect
 
