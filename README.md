@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.30)
+# Agent Runtime — OKF simulator (0.22.31)
+
+## 0.22.31 — resumo da demonstração FastCollect por e-mail
+
+Após a pessoa aceitar uma condição fictícia no chat da FastCollect, a Sophia
+apresenta o resumo e pede o e-mail. O Runtime usa a integração de e-mail da
+carteira 5 no Canais. A confirmação indica o aceite pelo provedor.
 
 ## 0.22.30 — etapa fictícia de CPF no chat de demonstração FastCollect
 
