@@ -452,7 +452,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             acceptance
             and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
         )
-        if not action and (not scope or scope[0] != 2):
+        if not action and (not scope or scope[0] not in (2, 5)):
             return None
         allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
         if (
@@ -461,7 +461,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return None
         session = None
         if not action:
-            session = self._record_usedigi_acceptance(runtime, scope, messages)
+            session = self._record_free_text_acceptance(runtime, scope, messages)
             if session is None:
                 return None
         elif natural or decline_quote:
@@ -537,6 +537,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             natural=payment_quote.fastcollect_web_demo(session),
             scope_id=session.get("portfolio_scope_id"),
             context=runtime.context,
+            free_text=payment_quote.free_text_consent_enabled(runtime, session),
         ):
             if metadata.get("payment_agreement_created"):
                 text = "O acordo desta proposta já foi registrado."
@@ -565,15 +566,14 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         }
         return self._call_payment(args)
 
-    def _record_usedigi_acceptance(self, runtime, scope, messages):
+    def _record_free_text_acceptance(self, runtime, scope, messages):
         key = get_config()["configurable"]["thread_id"]
         sessions = SessionStore()
         session = sessions.read(key)
         pending = session.get("pending_payment_quote")
         if (
             not pending
-            or session.get("portfolio_scope_id") != 2
-            or scope != (2, session.get("portfolio_tenant_id"))
+            or not payment_quote.free_text_consent_enabled(runtime, session)
             or not session.get("identity_verified")
             or session.get("unbound_session")
             or session.get("agreements")
@@ -584,7 +584,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return None
         user = messages[-1]
         text = payment_quote.reply_to_current_quote(
-            messages, user.id, pending, scope_id=2, context=runtime.context
+            messages,
+            user.id,
+            pending,
+            natural=payment_quote.fastcollect_web_demo(session),
+            scope_id=scope[0],
+            context=runtime.context,
         )
         if not text:
             return None
@@ -592,13 +597,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if pending.get("acceptance_evidence") == evidence:
             return session
         if not negotiation_presentation.interprets_explicit_acceptance(
-            runtime.context, text
+            runtime.context, text, scope_id=scope[0]
         ):
             return None
         with sessions.transaction(key) as current:
             if (
-                (current.get("portfolio_scope_id"), current.get("portfolio_tenant_id"))
-                != scope
+                not payment_quote.free_text_consent_enabled(runtime, current)
                 or not current.get("identity_verified")
                 or current.get("unbound_session")
                 or current.get("agreements")
@@ -608,8 +612,9 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 return None
             current["pending_payment_quote"]["acceptance_evidence"] = evidence
             logger.info(
-                "QUOTE_CONSENT hostname=%s scope=2 status=accepted",
+                "QUOTE_CONSENT hostname=%s scope=%s status=accepted",
                 socket.gethostname(),
+                scope[0],
             )
             return current
 
