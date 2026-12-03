@@ -292,6 +292,7 @@ def generate_payment_offer(
                 pending,
                 natural=fastcollect_demo,
                 scope_id=state.get("portfolio_scope_id"),
+                context=runtime.context,
             )
             direct = (
                 fastcollect_demo

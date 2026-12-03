@@ -1,4 +1,26 @@
-# Agent Runtime — OKF simulator (0.22.26)
+# Agent Runtime — OKF simulator (0.22.27)
+
+## 0.22.27 — mensagem da proposta parcelada no Workflow
+
+Cole um único bloco deste tipo no Workflow de uma carteira e abra uma nova
+conversa para usar a versão salva.
+
+````markdown
+```installment-quote
+Simulei o parcelamento para você.
+
+**{{installment_terms}} — total {{total_amount}}.**
+
+Quer seguir com essa proposta?
+```
+````
+
+As duas variáveis são obrigatórias. `installment_terms` inclui o meio de
+pagamento, as parcelas agrupadas e a entrada, quando houver. `total_amount`
+é o total da proposta em reais. Use as variáveis para apresentar os valores
+validados. O formato padrão é usado quando o bloco está ausente ou inválido.
+O modelo se aplica à prévia de uma proposta parcelada. O aceite, a política,
+o resumo do acordo, a consulta comparativa e o e-mail seguem seus fluxos.
 
 ## 0.22.26 — primeiro nome no contexto do chat UseDigi
 

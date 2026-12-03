@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_ROOT = PROJECT_ROOT / "config"
+INSTALLMENT_QUOTE_BLOCK = re.compile(
+    r"^```installment-quote[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def _read_text(path: Path) -> str:
@@ -30,6 +35,7 @@ def load_agent_prompt(
         if workflow is None
         else workflow.strip()
     )
+    active = INSTALLMENT_QUOTE_BLOCK.sub("", active).strip()
     if active:
         sections.append("# Active Workflow\n\n" + active)
     return "\n\n".join(sections)
