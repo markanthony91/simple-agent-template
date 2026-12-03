@@ -400,7 +400,13 @@ def acceptance(text):
     )
 
 
-def natural_quote_acceptance(text: str) -> bool:
+def natural_quote_acceptance(text: str, *, scope_id: int | None = None) -> bool:
+    if scope_id == 2 and re.fullmatch(
+        r"(?:sim,? )?(?:(?:est[aá] )?confirmad[oa]|(?:(?:estou|t[oô]) )?de acordo"
+        r"|fechado|fechou|pode (?:fechar|confirmar)|vamos fechar)(?:,? por favor)?[.!]?",
+        text,
+    ):
+        return True
     return bool(
         re.fullmatch(
             r"(?:sim(?:,? (?:quero(?: seguir)?|pode (?:seguir|prosseguir)))?"
@@ -461,7 +467,13 @@ def confirmed_quote(
     if latest is None or latest.id != message_id or shown is None or shown.type != "ai":
         return False
     text = reply_text(latest.content)
-    if not (acceptance(text) or (natural and natural_quote_acceptance(text))):
+    if not (
+        acceptance(text)
+        or (
+            (natural or scope_id == 2)
+            and natural_quote_acceptance(text, scope_id=scope_id)
+        )
+    ):
         return False
     offer = pending["offer"]
     source_id = offer.get("source_message_id")

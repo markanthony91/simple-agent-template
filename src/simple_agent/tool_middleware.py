@@ -396,9 +396,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             if payment_quote.entry_demo_acceptance(text)
             else None
         )
+        scope = portfolio_context(runtime) if metadata.get("payment_quote_id") else None
         natural = metadata.get(
             "payment_quote_id"
-        ) and payment_quote.natural_quote_acceptance(text)
+        ) and payment_quote.natural_quote_acceptance(
+            text, scope_id=scope[0] if scope else None
+        )
         decline_quote = metadata.get("payment_quote_id") and normalized in {
             "nao",
             "nao quero",
@@ -453,7 +456,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if natural or decline_quote:
             key = get_config()["configurable"]["thread_id"]
             session = SessionStore().read(key)
-            if not payment_quote.fastcollect_web_demo(session):
+            usedigi = (
+                natural
+                and session.get("portfolio_scope_id") == 2
+                and scope == (2, session.get("portfolio_tenant_id"))
+            )
+            if not (usedigi or payment_quote.fastcollect_web_demo(session)):
                 return None
             stop = stop or decline_quote
         if limit_reply:
