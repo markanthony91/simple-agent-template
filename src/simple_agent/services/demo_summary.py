@@ -17,7 +17,8 @@ CONDITIONS = {
     "boleto": "Parcelado por boleto, em 3 pagamentos de R$ 400,00.",
 }
 ADDRESS = re.compile(
-    r"(?:(?:meu e-?mail (?:é|e)|pode enviar para)\s+)?"
+    r"(?:(?:o |meu )?e[- ]?mail(?: [ée])?(?: *: *| +)|"
+    r"(?:pode enviar para|envie para|manda para|[ée]) +)?"
     r"([a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)+)[.!]?",
     re.I,
 )
@@ -30,7 +31,8 @@ def _accepts(text: str) -> bool:
         natural_quote_acceptance(text)
         or acceptance(text)
         or re.fullmatch(
-            r"(?:ok|fechou|combinado|de acordo|t[áa] bom(?: assim)?|pode fazer(?: desse jeito)?)[.!]?",
+            r"(?:ok|fechou|combinado|de acordo|t[áa] bom(?: assim)?|pode fazer(?: desse jeito)?"
+            r"|pode ser(?: assim)?|(?:sim[, ]+)?podemos(?: seguir(?: assim)?)?)[.!]?",
             text,
         )
     )

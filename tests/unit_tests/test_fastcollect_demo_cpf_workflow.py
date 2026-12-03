@@ -53,7 +53,7 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
         assert scope_id == 5
         assert payload["choice"] == choice
         assert payload["name"] == "CLIENTE"
-        assert payload["to"] == "demo@example.test"
+        assert payload["to"] == "emaildemo@example.test"
         dispatches.append(payload)
         return {"status": "accepted", "provider_id": "provider-test"}
 
@@ -66,9 +66,9 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
         CPF_REQUEST,
         CPF_REQUEST,
         CONDITIONS[choice],
-        "Podemos seguir assim?",
-        tool_middleware.ACTIVE_IDENTITY_REPLY,
-        tool_middleware.ACTIVE_IDENTITY_REPLY,
+        "Qual é seu e-mail para eu enviar o resumo?",
+        "O resumo já foi enviado ao seu e-mail.",
+        CONDITIONS[choice],
     )
     replies = iter(model_replies)
 
@@ -110,9 +110,19 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
     assert sessions.read(key)["fastcollect_demo_cpf_step"] == "awaiting"
     assert send(digits) == CONDITIONS[choice]
     assert sessions.read(key)["fastcollect_demo_cpf_step"] == "completed"
+    assert (
+        send("Talvez")
+        == "Quer seguir com a última condição apresentada ou prefere avaliar outra opção?"
+    )
+    assert (
+        send("o email e emaildemo@example.test")
+        == "Quer seguir com a última condição apresentada ou prefere avaliar outra opção?"
+    )
+    assert not dispatches
+    assert send("Quero retomar a condição anterior.") == CONDITIONS[choice]
     events = list(
         graph.stream(
-            {"messages": [HumanMessage(content="sim")]},
+            {"messages": [HumanMessage(content="sim, podemos")]},
             config,
             context=context,
             stream_mode=["messages", "values"],
@@ -129,11 +139,11 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
     )
     assert send("sim") == "Combinado."
     assert not dispatches
-    assert send("demo@example.test") == demo_summary.SENT_REPLY
-    assert "já foi enviado" in send("demo@example.test")
+    assert send("o email e emaildemo@example.test") == demo_summary.SENT_REPLY
+    assert "já foi enviado" in send("emaildemo@example.test")
     assert len(dispatches) == 1
     state = sessions.read(key)
-    assert "demo@example.test" not in str(state)
+    assert "emaildemo@example.test" not in str(state)
     assert state["fastcollect_demo_cpf_step"] == "completed"
     assert state["identity_verified"] is False
     assert state["offers"] == state["payments"] == state["deliveries"] == {}
@@ -146,8 +156,8 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
     assert send_payment_instruction_for_session(
         key,
         "placeholder",
-        "demo@example.test",
-        "demo@example.test",
+        "emaildemo@example.test",
+        "emaildemo@example.test",
     ) == {"sent": False, "reason": "identity_verification_required"}
 
 
@@ -193,11 +203,11 @@ def test_demo_summary_requires_pending_acceptance_and_valid_email(
     reply = demo_summary.demo_summary_reply
     offered = AIMessage(content=CONDITIONS["pix"])
     assert reply([offered, HumanMessage(content="não")], key) is None
-    assert reply([HumanMessage(content="demo@example.test")], key) is None
+    assert reply([HumanMessage(content="emaildemo@example.test")], key) is None
     assert "e-mail" in reply([offered, HumanMessage(content="fechou")], key)
     assert "formato" in reply([HumanMessage(content="demo@")], key)
     assert (
-        reply([HumanMessage(content="demo@example.test")], key)
+        reply([HumanMessage(content="emaildemo@example.test")], key)
         == demo_summary.FAILED_REPLY
     )
     assert len(dispatches) == 1

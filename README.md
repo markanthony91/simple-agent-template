@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.31)
+# Agent Runtime — OKF simulator (0.22.32)
+
+## 0.22.32 — aceite e envio confiáveis na demonstração FastCollect
+
+O Runtime reconhece aceites como “sim, podemos” e um endereço informado em
+frases como “o email é ...”. A coleta e a confirmação do envio passam pelo
+Runtime da conversa, com confirmação vinculada à resposta do provedor.
 
 ## 0.22.31 — resumo da demonstração FastCollect por e-mail
 
