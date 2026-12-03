@@ -18,21 +18,20 @@ from simple_agent.tools.payment_tools import (
 
 CPF_REQUEST = "Informe os três primeiros dígitos do seu CPF, como por exemplo 123."
 LEGACY_CPF_REQUEST = "Para continuar, informe três números fictícios, como 123."
-CONDITIONS = {
-    "boleto": "Posso fazer em três pagamentos de R$ 400,00 por boleto. Podemos seguir assim?",
-    "pix": "A opção à vista é R$ 1.200,00 via PIX. Podemos seguir assim?",
-}
 
 
 @pytest.mark.parametrize("challenge", [CPF_REQUEST, LEGACY_CPF_REQUEST])
-@pytest.mark.parametrize("digits", ["000", "007", "123", "999"])
-@pytest.mark.parametrize("choice", ["boleto", "pix"])
+@pytest.mark.parametrize("digits", ["000", "007", "123", "546", "999"])
+@pytest.mark.parametrize(
+    "choice,installments", [("boleto", 2), ("boleto", 3), ("pix", 1)]
+)
 def test_demo_cpf_is_consumed_once_only_after_the_request(
     tmp_path,
     monkeypatch,
     challenge,
     digits,
     choice,
+    installments,
 ):
     sessions = SessionStore(tmp_path)
     key = "cpf-stage"
@@ -52,6 +51,7 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
         assert path == "/api/engine/v1/demo-summary-email"
         assert scope_id == 5
         assert payload["choice"] == choice
+        assert payload["installments"] == installments
         assert payload["name"] == "CLIENTE"
         assert payload["to"] == "emaildemo@example.test"
         dispatches.append(payload)
@@ -65,10 +65,8 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
         CPF_REQUEST,
         CPF_REQUEST,
         CPF_REQUEST,
-        CONDITIONS[choice],
+        "Você prefere pagar à vista ou parcelar?",
         "Qual é seu e-mail para eu enviar o resumo?",
-        "O resumo já foi enviado ao seu e-mail.",
-        CONDITIONS[choice],
     )
     replies = iter(model_replies)
 
@@ -101,28 +99,38 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
 
     assert send(digits) == model_replies[0]
     assert sessions.read(key)["fastcollect_demo_cpf_step"] == "not_requested"
-    assert send("Quero parcelar") == challenge
+    assert send("Quero pagar minha dívida") == challenge
     assert sessions.read(key)["fastcollect_demo_cpf_step"] == "awaiting"
     for invalid in ("12", "1234", "00 7"):
         assert send(invalid) == tool_middleware.DEMO_CPF_REPROMPT
         assert sessions.read(key)["fastcollect_demo_cpf_step"] == "awaiting"
     assert send("abc") == CPF_REQUEST
     assert sessions.read(key)["fastcollect_demo_cpf_step"] == "awaiting"
-    assert send(digits) == CONDITIONS[choice]
+    assert send(digits) == "Você prefere pagar à vista ou parcelar?"
     assert sessions.read(key)["fastcollect_demo_cpf_step"] == "completed"
     assert (
         send("Talvez")
         == "Quer seguir com a última condição apresentada ou prefere avaliar outra opção?"
     )
-    assert (
-        send("o email e emaildemo@example.test")
-        == "Quer seguir com a última condição apresentada ou prefere avaliar outra opção?"
-    )
+    assert send("o email e emaildemo@example.test") == demo_summary.SELECT_CONDITION
     assert not dispatches
-    assert send("Quero retomar a condição anterior.") == CONDITIONS[choice]
+    if choice == "boleto":
+        assert demo_summary.CONDITIONS[3] in send("quero parcelar")
+        if installments == 2:
+            assert demo_summary.CONDITIONS[2] in send("pode ser em duas vezes")
+            assert demo_summary.CONDITIONS[2] in send("prefiro 2")
+            assert demo_summary.CONDITIONS[2] in send("no boleto parcelado")
+    else:
+        assert demo_summary.CONDITIONS[1] in send("quero pagar à vista no PIX")
+    offered = sessions.read(key)["fastcollect_demo_summary"]
+    assert offered == {
+        "status": "offered",
+        "choice": choice,
+        "installments": installments,
+    }
     events = list(
         graph.stream(
-            {"messages": [HumanMessage(content="sim, podemos")]},
+            {"messages": [HumanMessage(content="podemos fechar")]},
             config,
             context=context,
             stream_mode=["messages", "values"],
@@ -130,7 +138,7 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
     )
     summary = events[-1][1]["messages"][-1].content
     assert "Resumo da negociação" in summary
-    assert demo_summary.CONDITIONS[choice] in summary
+    assert demo_summary.CONDITIONS[installments] in summary
     assert "e-mail" in summary
     assert all(
         "CPF" not in event[0].content
@@ -201,9 +209,27 @@ def test_demo_summary_requires_pending_acceptance_and_valid_email(
 
     monkeypatch.setattr(demo_summary, "request_json", fail_dispatch)
     reply = demo_summary.demo_summary_reply
-    offered = AIMessage(content=CONDITIONS["pix"])
-    assert reply([offered, HumanMessage(content="não")], key) is None
-    assert reply([HumanMessage(content="emaildemo@example.test")], key) is None
+    declared = HumanMessage(content="Quero pagar à vista")
+    assert (
+        reply([HumanMessage(content="emaildemo@example.test")], key)
+        == demo_summary.SELECT_CONDITION
+    )
+    offer_text = reply(
+        [declared, AIMessage(content=CPF_REQUEST), HumanMessage(content="546")], key
+    )
+    assert demo_summary.CONDITIONS[1] in offer_text
+    offered = AIMessage(content=offer_text)
+    assert (
+        reply(
+            [
+                AIMessage(content="Quer falar com uma pessoa?"),
+                HumanMessage(content="sim"),
+            ],
+            key,
+        )
+        == offer_text
+    )
+    assert not dispatches
     assert "e-mail" in reply([offered, HumanMessage(content="fechou")], key)
     assert "formato" in reply([HumanMessage(content="demo@")], key)
     assert (
