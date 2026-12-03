@@ -108,6 +108,61 @@ def interpret_demo_payment_choice(
         return None
 
 
+def demo_transition(
+    context: dict | None, action: str, fallback: str
+) -> str:
+    if context is None:
+        return fallback
+    correction = action == "correct_email"
+    instruction = (
+        "Reconheça o pedido de correção e peça o endereço de e-mail correto."
+        if correction
+        else (
+            "Explique que a quantidade pedida supera o limite de parcelas."
+            if action == "installment_limit"
+            else "Explique que a combinação de pagamento solicitada não está disponível."
+        )
+    )
+    try:
+        result = _generate(
+            context,
+            "Você é Sophia na demonstração FastCollect. Responda em uma frase curta e natural. "
+            + instruction
+            + " Não informe números, modalidades, valores, dados pessoais ou condições novas. "
+            "Não confirme nenhum envio. A proposta, quando aplicável, será exibida depois.",
+            {},
+            max_tokens=96,
+        )
+    except Exception as error:
+        logger.info(
+            "DEMO_TRANSITION hostname=%s scope=5 action=%s error_type=%s",
+            socket.gethostname(),
+            action,
+            type(error).__name__,
+        )
+        return fallback
+    if not isinstance(result, str):
+        return fallback
+    result = result.strip()
+    if (
+        not 0 < len(result) <= 220
+        or re.search(
+            r"[\d@\n*_]|\b(?:pix|boleto|envi(?:ei|amos|ado|ada)|desconto|cpf)\b",
+            result,
+            re.I,
+        )
+        or correction != bool(re.search(r"\be[- ]?mail\b", result, re.I))
+        or not re.search(
+            r"\b(?:corret[oa]|nov[oa]|atualizad[oa])\b" if correction
+            else r"\b(?:limite|parcel\w+|op[cç][aã]o|dispon[ií]vel|condi[cç][aã]o)\b",
+            result,
+            re.I,
+        )
+    ):
+        return fallback
+    return result
+
+
 def interprets_explicit_acceptance(context: dict, text: str, *, scope_id: int) -> bool:
     """Interpret only the customer's words after the Runtime has checked the quote."""
     if (

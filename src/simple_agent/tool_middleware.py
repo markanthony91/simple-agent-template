@@ -1653,7 +1653,12 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
                 )
             elif DEMO_EMAIL_MENTION.search(_normalize(text)):
                 # Responses produced by the model have no authority to handle email.
-                message.content = "Quer seguir com a última condição apresentada ou prefere avaliar outra opção?"
+                summary = session.get("fastcollect_demo_summary") or {}
+                message.content = (
+                    "A condição já está confirmada. O resumo anterior já foi enviado."
+                    if summary.get("status") == "sent"
+                    else "Quer seguir com a última condição apresentada ou prefere avaliar outra opção?"
+                )
             elif step == "awaiting" and re.fullmatch(
                 r"[0-9.\s-]+", latest_human_text.strip()
             ):
