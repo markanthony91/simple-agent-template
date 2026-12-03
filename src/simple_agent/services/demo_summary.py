@@ -96,7 +96,10 @@ def demo_summary_reply(messages, key: str) -> str | None:
                 previous_text = reply_text(previous.content)
                 if CANCEL.search(previous_text):
                     break
-                if (requested := _requested_installments(previous_text)) is not None:
+                if not previous_text.isdecimal() and (
+                    previous_choice := _requested_installments(previous_text)
+                ):
+                    requested = previous_choice
                     break
     accepted = _accepts(message)
     if not (summary or requested is not None or accepted or "@" in message):
