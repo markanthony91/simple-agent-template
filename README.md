@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.33)
+# Agent Runtime — OKF simulator (0.22.34)
+
+## 0.22.34 — aceite em linguagem livre na demonstração FastCollect
+
+Com uma proposta já apresentada, o chat de demonstração do escopo 5 pode
+interpretar aceites livres, como “bora fechar” e “tô de acordo”. O Runtime
+confirma o aceite na mesma proposta antes de pedir o e-mail.
 
 ## 0.22.33 — continuidade da demonstração FastCollect
 

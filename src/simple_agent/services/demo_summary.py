@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from uuid import NAMESPACE_URL, uuid5
 
+from simple_agent.services import negotiation_presentation
 from simple_agent.services.channel_console import ChannelConsoleError, request_json
 from simple_agent.services.identity_policy import (
     fastcollect_demo_cpf_step,
@@ -75,7 +76,17 @@ def _offer_text(installments: int) -> str:
     return f"O total é de R$ 1.200,00. {CONDITIONS[installments]} Podemos seguir com essa condição?"
 
 
-def demo_summary_reply(messages, key: str) -> str | None:
+def _matches_offer(message, installments: int) -> bool:
+    return (
+        message is not None
+        and message.type == "ai"
+        and reply_text(message.content) == reply_text(_offer_text(installments))
+    )
+
+
+def demo_summary_reply(
+    messages, key: str, *, context: dict | None = None
+) -> str | None:
     if not messages or messages[-1].type != "human":
         return None
     message = reply_text(messages[-1].content)
@@ -84,12 +95,12 @@ def demo_summary_reply(messages, key: str) -> str | None:
     if fastcollect_demo_cpf_step(state) != "completed":
         return None
     address = ADDRESS.fullmatch(message)
-    summary = state.get("fastcollect_demo_summary") or {}
+    displayed = state.get("fastcollect_demo_summary") or {}
     default_boleto = (
-        summary.get("installments", 3) if summary.get("choice") == "boleto" else 3
+        displayed.get("installments", 3) if displayed.get("choice") == "boleto" else 3
     )
     requested = _requested_installments(message, default_boleto)
-    if not summary and re.fullmatch(r"[0-9]{3}", message):
+    if not displayed and re.fullmatch(r"[0-9]{3}", message):
         # Preserve the user's choice while the fictitious CPF step is in progress.
         for previous in reversed(messages[:-1]):
             if previous.type == "human":
@@ -102,8 +113,21 @@ def demo_summary_reply(messages, key: str) -> str | None:
                     requested = previous_choice
                     break
     accepted = _accepts(message)
-    if not (summary or requested is not None or accepted or "@" in message):
+    if not (displayed or requested is not None or accepted or "@" in message):
         return None
+    previous = messages[-2] if len(messages) > 1 else None
+    # Interpret the response outside the transaction and recheck the quote before accepting it.
+    semantic_acceptance = (
+        not accepted
+        and context is not None
+        and requested is None
+        and "@" not in message
+        and displayed.get("status") == "offered"
+        and _matches_offer(previous, displayed["installments"])
+        and negotiation_presentation.interprets_explicit_acceptance(
+            context, message, scope_id=5
+        )
+    )
     with session_store.transaction(key) as session:
         if fastcollect_demo_cpf_step(session) != "completed":
             return None
@@ -128,14 +152,11 @@ def demo_summary_reply(messages, key: str) -> str | None:
             }
             return _offer_text(requested)
         if status != "pending":
-            if status == "offered" and (accepted or address):
+            if status == "offered" and (accepted or semantic_acceptance or address):
                 count = summary["installments"]
-                previous = messages[-2] if len(messages) > 1 else None
                 if not (
-                    accepted
-                    and previous
-                    and previous.type == "ai"
-                    and reply_text(previous.content) == reply_text(_offer_text(count))
+                    (accepted or (semantic_acceptance and summary == displayed))
+                    and _matches_offer(previous, count)
                 ):
                     return _offer_text(count)
                 summary["status"] = "pending"
