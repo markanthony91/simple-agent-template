@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.22.23)
+# Agent Runtime — OKF simulator (0.22.24)
+
+## 0.22.24 — aceite da proposta UseDigi
+
+No escopo 2, respostas como “sim”, “confirmado”, “combinado”, “concordo com a
+proposta” e “pode seguir” são aceitas diretamente após a prévia vigente. A
+ferramenta confere o vínculo com a prévia e os termos da proposta antes de
+registrar o acordo. Respostas ambíguas, negativas ou condicionais continuam
+sem autorizar o registro.
 
 ## 0.22.23 — abertura do chat UseDigi
 

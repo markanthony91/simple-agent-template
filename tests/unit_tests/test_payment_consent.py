@@ -102,10 +102,23 @@ def test_simulation_with_complete_terms_and_retries_only_issues_after_consent(is
 
 
 @pytest.mark.parametrize(
-    "scope,source,created", [(5, "form", True), (5, "chat", False), (2, "form", False)]
+    "scope,source,reply,created",
+    [
+        (5, "form", "Sim", True),
+        (5, "chat", "Sim", False),
+        (5, "form", "Confirmado", False),
+        (2, "form", "Sim", True),
+        (2, "chat", "Confirmado", True),
+        (2, "form", "Combinado", True),
+        (2, "form", "Eu aceito nessas condições", True),
+        (2, "form", "Autorizo a proposta", True),
+        (7, "form", "Sim", False),
+        (7, "form", "Confirmado", False),
+        (7, "form", "Autorizo a proposta", False),
+    ],
 )
 def test_natural_acceptance_of_preexisting_quote_is_scoped(
-    isolated, scope, source, created
+    isolated, scope, source, reply, created
 ):
     rt = prepared(isolated)
     with SessionStore().transaction("matrix") as state:
@@ -114,7 +127,7 @@ def test_natural_acceptance_of_preexisting_quote_is_scoped(
         )
     quote = call(generate_payment_offer, rt, **CASH)
     # A conversation may still have the legacy quote text pinned in history.
-    reply_to_quote(rt, quote, "Sim")
+    reply_to_quote(rt, quote, reply)
     result = call(generate_payment_offer, rt, **CASH)
     assert result["created"] is created
     if created:
@@ -123,6 +136,7 @@ def test_natural_acceptance_of_preexisting_quote_is_scoped(
         assert_no_financial_action("matrix")
 
 
+@pytest.mark.parametrize("scope", [None, 2])
 @pytest.mark.parametrize(
     "reply",
     [
@@ -131,12 +145,23 @@ def test_natural_acceptance_of_preexisting_quote_is_scoped(
         "Se eu disser confirmo o acordo, o que acontece?",
         "Confirmo o acordo se você der mais desconto.",
         "Prefiro PIX.",
+        "Entendi.",
+        "Ok!",
+        "Não está confirmado.",
+        "Confirmado, mas só se tiver desconto.",
+        "Fechado?",
+        "Concordo se puder ser em duas vezes.",
+        "Autorizo, mas prefiro boleto.",
+        "Eu aceito nessas condições?",
     ],
 )
 def test_conditional_negative_and_ambiguous_answers_leave_financial_state_empty(
-    isolated, reply
+    isolated, scope, reply
 ):
     rt = prepared(isolated)
+    with SessionStore().transaction("matrix") as state:
+        if scope is not None:
+            state["portfolio_scope_id"] = scope
     quote = call(generate_payment_offer, rt, **CASH)
     reply_to_quote(rt, quote, reply)
     result = call(generate_payment_offer, rt, **CASH)
@@ -144,6 +169,7 @@ def test_conditional_negative_and_ambiguous_answers_leave_financial_state_empty(
     assert_no_financial_action("matrix")
 
 
+@pytest.mark.parametrize("scope,reply", [(None, "Aceito"), (2, "Confirmado")])
 @pytest.mark.parametrize(
     "change",
     [
@@ -157,10 +183,15 @@ def test_conditional_negative_and_ambiguous_answers_leave_financial_state_empty(
         "changed_balance",
     ],
 )
-def test_acceptance_requires_matching_shown_terms_and_a_new_turn(isolated, change):
+def test_acceptance_requires_matching_shown_terms_and_a_new_turn(
+    isolated, change, scope, reply
+):
     rt = prepared(isolated)
+    with SessionStore().transaction("matrix") as state:
+        if scope is not None:
+            state["portfolio_scope_id"] = scope
     quote = call(generate_payment_offer, rt, **CASH)
-    reply_to_quote(rt, quote)
+    reply_to_quote(rt, quote, reply)
     messages = rt.state["messages"]
     requested = dict(CASH)
     if change == "missing_preview":
@@ -185,10 +216,16 @@ def test_acceptance_requires_matching_shown_terms_and_a_new_turn(isolated, chang
     assert_no_financial_action("matrix")
 
 
-def test_expired_quote_must_be_presented_again_before_acceptance(isolated, monkeypatch):
+@pytest.mark.parametrize("scope,reply", [(None, "Aceito"), (2, "Confirmado")])
+def test_expired_quote_must_be_presented_again_before_acceptance(
+    isolated, monkeypatch, scope, reply
+):
     rt = prepared(isolated)
+    with SessionStore().transaction("matrix") as state:
+        if scope is not None:
+            state["portfolio_scope_id"] = scope
     quote = call(generate_payment_offer, rt, **CASH)
-    reply_to_quote(rt, quote)
+    reply_to_quote(rt, quote, reply)
 
     class AfterExpiry(datetime):
         @classmethod

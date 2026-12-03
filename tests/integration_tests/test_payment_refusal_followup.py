@@ -47,7 +47,7 @@ def quote_request(ident, **terms):
     )
 
 
-def conversation(rt, *responses, guard=False):
+def conversation(rt, *responses, guard=False, context=None):
     model = CountingModel(responses=list(responses))
     graph = create_agent(
         model=model,
@@ -61,18 +61,36 @@ def conversation(rt, *responses, guard=False):
     )
 
     def turn(content):
-        return graph.invoke({"messages": [HumanMessage(content=content)]}, rt.config)[
-            "messages"
-        ]
+        return graph.invoke(
+            {"messages": [HumanMessage(content=content)]}, rt.config, context=context
+        )["messages"]
 
     return model, turn
 
 
-def test_usedigi_quote_requests_confirmation_without_a_prescribed_phrase(isolated):
+@pytest.mark.parametrize(
+    "acceptance",
+    [
+        "Aceito",
+        "Sim",
+        "CONFIRMADO!",
+        "De acordo",
+        "Fechado",
+        "Pode seguir",
+        "Combinado",
+        "Concordo com a proposta",
+        "Autorizo a proposta",
+        "Eu aceito nessas condições",
+        "Tá fechado",
+    ],
+)
+def test_usedigi_quote_requests_confirmation_without_a_prescribed_phrase(
+    isolated, acceptance
+):
     key = "usedigi-quote-copy"
     rt = prepared(isolated, key)
     with SessionStore().transaction(key) as state:
-        state["portfolio_scope_id"] = 2
+        state.update(portfolio_scope_id=2, portfolio_tenant_id="usedigi")
     model, turn = conversation(
         rt,
         quote_request(
@@ -81,6 +99,7 @@ def test_usedigi_quote_requests_confirmation_without_a_prescribed_phrase(isolate
             method="boleto",
             installments=3,
         ),
+        context={"portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"}},
     )
     shown = turn("Quero parcelar em três vezes no boleto.")
     quote = json.loads(shown[-2].content)
@@ -89,7 +108,7 @@ def test_usedigi_quote_requests_confirmation_without_a_prescribed_phrase(isolate
     assert "Confirmo o acordo" not in shown[-1].content
     assert_no_financial_action(key)
 
-    accepted = turn("Aceito")
+    accepted = turn(acceptance)
     result = json.loads(accepted[-2].content)
     assert (
         result["created"] and result["offer"]["offer_id"] == quote["offer"]["offer_id"]
