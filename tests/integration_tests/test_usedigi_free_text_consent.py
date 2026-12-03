@@ -1,4 +1,4 @@
-"""Exercise free-text consent against a displayed simulated UseDigi quote."""
+"""Exercise free-text consent against displayed simulated portfolio quotes."""
 
 import json
 from datetime import datetime, timedelta, timezone
@@ -18,7 +18,8 @@ from .test_mixed_portfolio_graph_journeys import say
 from .test_payment_refusal_followup import conversation, quote_request
 
 
-KEY = "usedigi-free-text"
+KEY = "portfolio-free-text"
+TENANT = "synthetic"
 PIX = {"policy_path": PATH, "payment_type": "cash", "method": "pix"}
 
 
@@ -27,13 +28,13 @@ def payment_runtime(isolated, scope=2):
     with SessionStore().transaction(KEY) as session:
         session.update(
             portfolio_scope_id=scope,
-            portfolio_tenant_id="usedigi",
+            portfolio_tenant_id=TENANT,
             name_context={"provided": True, "source": "form"},
         )
     return runtime
 
 
-def payment_chat(runtime, scope=2, tenant="usedigi"):
+def payment_chat(runtime, scope=2, tenant=TENANT):
     return conversation(
         runtime,
         quote_request("pix-preview"),
@@ -51,13 +52,14 @@ def show_preview(turn):
 
 
 @pytest.mark.parametrize("answer", ["Pode seguir", "Topo"])
+@pytest.mark.parametrize("scope", [2, 5])
 def test_workflow_installment_quote_allows_normal_consent(
-    isolated, monkeypatch, answer
+    isolated, monkeypatch, answer, scope
 ):
     classify = Mock(return_value="ACEITE")
     monkeypatch.setattr(negotiation_presentation, "_generate", classify)
     model, turn = conversation(
-        payment_runtime(isolated),
+        payment_runtime(isolated, scope),
         quote_request(
             "parcel-preview",
             payment_type="installment",
@@ -65,7 +67,7 @@ def test_workflow_installment_quote_allows_normal_consent(
             installments=3,
         ),
         context={
-            "portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"},
+            "portfolio_context": {"scope_id": scope, "tenant_id": TENANT},
             "active_workflow": (
                 "```installment-quote\nSimulação: {{installment_terms}}. "
                 "Total de {{total_amount}}. Quer seguir?\n```"
@@ -91,12 +93,13 @@ def test_workflow_installment_quote_allows_normal_consent(
 
 
 @pytest.mark.parametrize("answer", ["Topo", "Dá pra fechar"])
+@pytest.mark.parametrize("scope", [2, 5])
 def test_accepts_explicit_free_text_without_another_chat_model_turn(
-    isolated, monkeypatch, answer
+    isolated, monkeypatch, answer, scope
 ):
     classify = Mock(return_value="ACEITE")
     monkeypatch.setattr(negotiation_presentation, "_generate", classify)
-    model, turn = payment_chat(payment_runtime(isolated))
+    model, turn = payment_chat(payment_runtime(isolated, scope), scope)
     quote = show_preview(turn)
     assert not payment_quote.natural_quote_acceptance(answer.casefold(), scope_id=2)
     classify.assert_not_called()
@@ -123,12 +126,16 @@ def test_accepts_explicit_free_text_without_another_chat_model_turn(
         "Topo, mas prefiro boleto.",
         "Se der para parcelar, eu topo.",
         "Não vou fechar.",
+        "Topo em 5 vezes.",
     ],
 )
-def test_ineligible_reply_does_not_reach_classifier(isolated, monkeypatch, answer):
+@pytest.mark.parametrize("scope", [2, 5])
+def test_ineligible_reply_does_not_reach_classifier(
+    isolated, monkeypatch, answer, scope
+):
     classify = Mock(return_value="ACEITE")
     monkeypatch.setattr(negotiation_presentation, "_generate", classify)
-    _, turn = payment_chat(payment_runtime(isolated))
+    _, turn = payment_chat(payment_runtime(isolated, scope), scope)
     show_preview(turn)
     turn(answer)
     classify.assert_not_called()
@@ -136,8 +143,9 @@ def test_ineligible_reply_does_not_reach_classifier(isolated, monkeypatch, answe
 
 
 @pytest.mark.parametrize("response", ["PENDENTE", "ACEITE, desde que", TimeoutError()])
+@pytest.mark.parametrize("scope", [2, 5])
 def test_classifier_requires_an_explicit_result_and_fails_closed(
-    isolated, monkeypatch, response
+    isolated, monkeypatch, response, scope
 ):
     classify = (
         Mock(side_effect=response)
@@ -145,23 +153,28 @@ def test_classifier_requires_an_explicit_result_and_fails_closed(
         else Mock(return_value=response)
     )
     monkeypatch.setattr(negotiation_presentation, "_generate", classify)
-    _, turn = payment_chat(payment_runtime(isolated))
+    _, turn = payment_chat(payment_runtime(isolated, scope), scope)
     show_preview(turn)
     turn("Topo")
     classify.assert_called_once()
     assert_no_financial_action(KEY)
 
 
-@pytest.mark.parametrize("condition", ["expired", "scope", "tenant", "without_preview"])
+@pytest.mark.parametrize(
+    "condition", ["expired", "scope", "tenant", "without_preview", "without_form"]
+)
+@pytest.mark.parametrize("scope", [2, 5])
 def test_classifier_requires_an_eligible_displayed_quote(
-    isolated, monkeypatch, condition
+    isolated, monkeypatch, condition, scope
 ):
     classify = Mock(return_value="ACEITE")
     monkeypatch.setattr(negotiation_presentation, "_generate", classify)
-    scope = 7 if condition == "scope" else 2
-    tenant = "other" if condition == "tenant" else "usedigi"
+    tenant = "other" if condition == "tenant" else TENANT
     runtime = payment_runtime(isolated, scope)
-    _, turn = payment_chat(runtime, scope, tenant)
+    if condition == "without_form":
+        with SessionStore().transaction(KEY) as session:
+            session.pop("name_context")
+    _, turn = payment_chat(runtime, 7 if condition == "scope" else scope, tenant)
     if condition != "without_preview":
         show_preview(turn)
     if condition == "expired":
@@ -171,13 +184,23 @@ def test_classifier_requires_an_eligible_displayed_quote(
             ).isoformat()
 
     turn("Topo")
-    classify.assert_not_called()
-    assert_no_financial_action(KEY)
+    if condition == "without_form" and scope == 2:
+        classify.assert_called_once()
+        assert len(SessionStore().read(KEY)["agreements"]) == 1
+    else:
+        classify.assert_not_called()
+        assert_no_financial_action(KEY)
 
 
-@pytest.mark.parametrize("change", ["message_id", "message_text", "terms", "preview"])
-def test_payment_tool_requires_the_exact_reply_and_displayed_terms(isolated, change):
-    runtime = payment_runtime(isolated)
+@pytest.mark.parametrize(
+    "change", ["message_id", "message_text", "terms", "preview", "scope", "tenant"]
+)
+@pytest.mark.parametrize("scope", [2, 5])
+def test_payment_tool_requires_the_exact_reply_and_displayed_terms(
+    isolated, change, scope
+):
+    runtime = payment_runtime(isolated, scope)
+    runtime.context["portfolio_context"] = {"scope_id": scope, "tenant_id": TENANT}
     quote = call(generate_payment_offer, runtime, **PIX)
     reply_to_quote(runtime, quote, "Topo")
     displayed, answer = runtime.state["messages"][-2:]
@@ -198,7 +221,33 @@ def test_payment_tool_requires_the_exact_reply_and_displayed_terms(isolated, cha
             content="Outro valor foi exibido.",
             additional_kwargs=displayed.additional_kwargs,
         )
+    elif change == "scope":
+        runtime.context["portfolio_context"]["scope_id"] = 7
+    elif change == "tenant":
+        runtime.context["portfolio_context"]["tenant_id"] = "other"
 
     result = call(generate_payment_offer, runtime, **terms)
     assert not result["created"]
     assert_no_financial_action(KEY)
+
+
+def test_fastcollect_free_text_can_replay_only_the_same_agreement(isolated):
+    runtime = payment_runtime(isolated, 5)
+    runtime.context["portfolio_context"] = {"scope_id": 5, "tenant_id": TENANT}
+    quote = call(generate_payment_offer, runtime, **PIX)
+    reply_to_quote(runtime, quote, "Topo")
+    answer = runtime.state["messages"][-1]
+    with SessionStore().transaction(KEY) as session:
+        pending = session["pending_payment_quote"]
+        pending["acceptance_evidence"] = payment_quote.acceptance_evidence(
+            pending, answer.id, payment_quote.reply_text(answer.content)
+        )
+
+    first = call(generate_payment_offer, runtime, **PIX)
+    replay = call(generate_payment_offer, runtime, **PIX)
+    assert first["created"] and replay["created"]
+    assert first["agreement"]["agreement_id"] == replay["agreement"]["agreement_id"]
+    assert first["payment"]["payment_id"] == replay["payment"]["payment_id"]
+    session = SessionStore().read(KEY)
+    assert len(session["agreements"]) == len(session["payments"]) == 1
+    assert not session["deliveries"]

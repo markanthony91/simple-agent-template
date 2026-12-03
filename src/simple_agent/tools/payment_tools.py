@@ -30,6 +30,7 @@ from simple_agent.services.payment_quote import (
     demo_cash_discount_authorized,
     direct_demo_consent,
     fastcollect_web_demo,
+    free_text_consent_enabled,
     remember_cash_negotiation,
 )
 from simple_agent.services.payment_policy import (
@@ -177,7 +178,7 @@ def generate_payment_offer(
                     and discount_percentage is not None
                     and (percent := money(discount_percentage))
                     and not demo_cash_discount_authorized(
-                        runtime.state.get("messages", []),
+                        runtime,
                         state,
                         percent,
                         method,
@@ -293,6 +294,7 @@ def generate_payment_offer(
                 natural=fastcollect_demo,
                 scope_id=state.get("portfolio_scope_id"),
                 context=runtime.context,
+                free_text=free_text_consent_enabled(runtime, state),
             )
             direct = (
                 fastcollect_demo

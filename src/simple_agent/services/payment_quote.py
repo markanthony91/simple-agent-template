@@ -8,6 +8,7 @@ from typing import Any
 
 from simple_agent.prompt_loader import INSTALLMENT_QUOTE_BLOCK
 from simple_agent.services import negotiation_presentation
+from simple_agent.services.session_store import portfolio_context
 
 
 def brl(value: Any) -> str:
@@ -158,6 +159,13 @@ def fastcollect_web_demo(session: dict) -> bool:
     }
 
 
+def free_text_consent_enabled(runtime, session: dict) -> bool:
+    scope_id = session.get("portfolio_scope_id")
+    return (scope_id == 2 or fastcollect_web_demo(session)) and portfolio_context(
+        runtime
+    ) == (scope_id, session.get("portfolio_tenant_id"))
+
+
 def negotiation_revision(text: str) -> str:
     return re.sub(r"^(?:mudei de ideia|na verdade|pensando melhor)[, ]+", "", text)
 
@@ -290,9 +298,10 @@ def cash_quote_method(pending, metadata) -> str | None:
 
 
 def demo_cash_discount_authorized(
-    messages, session, percent: Decimal, method: str
+    runtime, session, percent: Decimal, method: str
 ) -> bool:
     """A model may only forward a requested percentage or replay an accepted quote."""
+    messages = runtime.state.get("messages", [])
     history = iter(reversed(messages))
     human = next((message for message in history if message.type == "human"), None)
     if human is None:
@@ -328,7 +337,13 @@ def demo_cash_discount_authorized(
     ):
         return False
     return Decimal(pending["requested_discount"]) == percent and confirmed_quote(
-        messages, human.id, pending, natural=True, scope_id=5
+        messages,
+        human.id,
+        pending,
+        natural=True,
+        scope_id=5,
+        context=runtime.context,
+        free_text=free_text_consent_enabled(runtime, session),
     )
 
 
@@ -554,6 +569,7 @@ def confirmed_quote(
     natural: bool = False,
     scope_id: int | None = None,
     context: dict | None = None,
+    free_text: bool = False,
 ) -> bool:
     text = reply_to_current_quote(
         messages,
@@ -572,7 +588,7 @@ def confirmed_quote(
                 and natural_quote_acceptance(text, scope_id=scope_id)
             )
             or (
-                scope_id == 2
+                free_text
                 and pending.get("acceptance_evidence")
                 == acceptance_evidence(pending, message_id, text)
             )

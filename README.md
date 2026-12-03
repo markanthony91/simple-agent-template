@@ -1,4 +1,15 @@
-# Agent Runtime — OKF simulator (0.22.27)
+# Agent Runtime — OKF simulator (0.22.28)
+
+## 0.22.28 — saudação inicial e aceite no chat FastCollect
+
+No escopo 5, uma conversa com o nome informado no formulário responde à
+saudação inicial conforme o Workflow. O Runtime verifica a resposta antes de
+mostrá-la. A solicitação de CPF e a dica da homologação continuam disponíveis
+quando a pessoa inicia a consulta individual.
+
+O chat também pode reconhecer um aceite em texto livre após exibir uma
+proposta vigente. A ferramenta revalida a mesma oferta antes de registrar
+o acordo. Dúvidas, recusas e respostas condicionais mantêm a proposta em aberto.
 
 ## 0.22.27 — mensagem da proposta parcelada no Workflow
 

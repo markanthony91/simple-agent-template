@@ -104,6 +104,30 @@ def test_repeated_style_returns_only_the_validated_reply(setup, monkeypatch):
     assert model.calls == 0
 
 
+def test_fastcollect_free_text_accepts_the_displayed_cash_discount(setup, monkeypatch):
+    classify = Mock(return_value="ACEITE")
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    key = "fastcollect-free-text-discount"
+    model = CountingModel(responses=[say("unexpected model call")])
+    turn = setup(days=60, policy=baseline.PRINCIPAL_DEMO_POLICY, principal_demo=True)(
+        key, model, optimize=True
+    )
+
+    quote = turn("Consigo 20% de desconto à vista no boleto?")
+    assert "R$ 960,00" in quote.content
+    assert_no_financial_action(key)
+    result = turn("Topo")
+    assert "DUMMY-BOLETO-" in result.content
+    session = SessionStore().read(key)
+    (agreement,) = session["agreements"].values()
+    assert agreement["offer_id"] == quote.additional_kwargs["payment_quote_id"]
+    assert agreement["negotiated_amount"] == "960.00"
+    assert len(session["payments"]) == 1
+    assert not session["deliveries"]
+    assert model.calls == 0
+    classify.assert_called_once()
+
+
 @pytest.mark.parametrize("style", [None, "Garanto um desconto de 100%", TimeoutError()])
 def test_conversation_pilot_falls_back_to_the_validated_quote(
     setup, monkeypatch, style

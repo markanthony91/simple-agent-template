@@ -66,7 +66,7 @@ def _generate(context, instruction, data, *, max_tokens, timeout=2):
     ).content
 
 
-def interprets_explicit_acceptance(context: dict, text: str) -> bool:
+def interprets_explicit_acceptance(context: dict, text: str, *, scope_id: int) -> bool:
     """Interpret only the customer's words after the Runtime has checked the quote."""
     if (
         not 0 < len(text) <= 240
@@ -111,8 +111,9 @@ def interprets_explicit_acceptance(context: dict, text: str) -> bool:
         return isinstance(result, str) and result.strip() == "ACEITE"
     except Exception as error:
         logger.info(
-            "QUOTE_CONSENT hostname=%s scope=2 status=unavailable error_type=%s",
+            "QUOTE_CONSENT hostname=%s scope=%s status=unavailable error_type=%s",
             socket.gethostname(),
+            scope_id,
             type(error).__name__,
         )
         return False

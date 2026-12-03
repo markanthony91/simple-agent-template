@@ -40,81 +40,44 @@ def opening_session(monkeypatch):
 @pytest.mark.parametrize(
     ("text", "greeting"),
     [
+        ("Oi", "Oi!"),
         ("BOM DIA!", "Bom dia!"),
         ("Boa tarde", "Boa tarde!"),
         ("boa noite.", "Boa noite!"),
     ],
 )
-def test_fastcollect_first_greeting_streams_the_cpf_prompt(
-    opening_session, text, greeting
+def test_fastcollect_first_greeting_streams_only_the_open_reply(
+    opening_session, text, greeting, monkeypatch
 ):
+    natural_reply = f"{greeting} Como posso ajudar?"
     graph = create_agent(
-        model=FakeMessagesListChatModel(responses=[]),
+        model=FakeMessagesListChatModel(
+            responses=[
+                AIMessage(content=content, response_metadata={"finish_reason": "stop"})
+                for content in (tool_middleware.CPF_FIRST3_REPLY, natural_reply)
+            ],
+        ),
         middleware=[tool_middleware.filter_enabled_tools],
     )
+    monkeypatch.setattr(tool_middleware, "portfolio_okf_configured", lambda: False)
 
     async def run():
-        return [
-            value
-            async for value in graph.astream(
-                {"messages": [HumanMessage(content=text)]},
-                {"configurable": {"thread_id": "fastcollect-greeting"}},
-                context={
-                    "portfolio_context": {"scope_id": 5, "tenant_id": "fastcollect"}
-                },
-                stream_mode="values",
+        replies = []
+        async for mode, event in graph.astream(
+            {"messages": [HumanMessage(content=text)]},
+            {"configurable": {"thread_id": "fastcollect-greeting"}},
+            context={"portfolio_context": {"scope_id": 5, "tenant_id": "fastcollect"}},
+            stream_mode=["messages", "values"],
+        ):
+            messages = [event[0]] if mode == "messages" else event["messages"]
+            replies.extend(
+                m.content for m in messages if m.type in {"ai", "AIMessageChunk"}
             )
-        ]
+        return replies
 
-    events = asyncio.run(run())
-    assert len(events) >= 2
-    assert all(message.type == "human" for message in events[0]["messages"])
-    replies = [m.content for m in events[-1]["messages"] if m.type == "ai"]
-    assert replies == [
-        f"{greeting} Para consultar seu contrato com segurança, informe apenas os "
-        "3 primeiros dígitos do seu CPF. (Use 123 para continuar)"
-    ]
+    replies = asyncio.run(run())
+    assert replies and set(replies) == {natural_reply}
     assert not opening_session.get("identity_verified")
-
-
-def test_fastcollect_greeting_remains_scoped_and_hint_depends_on_cpf(
-    opening_session, monkeypatch
-):
-    monkeypatch.setattr(
-        tool_middleware,
-        "get_config",
-        lambda: {"configurable": {"thread_id": "fastcollect-greeting"}},
-    )
-    run = tool_middleware.filter_enabled_tools.before_model
-    runtime = SimpleNamespace(
-        context={"portfolio_context": {"scope_id": 5, "tenant_id": "fastcollect"}}
-    )
-    greeting = {"messages": [HumanMessage(content="Boa tarde")]}
-    assert (
-        run(
-            {"messages": [HumanMessage(content="Boa tarde, qual é o horário?")]},
-            runtime,
-        )
-        is None
-    )
-    assert (
-        run({"messages": [AIMessage(content="Olá!"), *greeting["messages"]]}, runtime)
-        is None
-    )
-    runtime.context["portfolio_context"]["scope_id"] = 2
-    assert run(greeting, runtime) is None
-    runtime.context["portfolio_context"]["scope_id"] = 5
-    opening_session["identity_verified"] = True
-    assert run(greeting, runtime) is None
-    opening_session["identity_verified"] = False
-    opening_session["fixture"]["cpf"] = "52998224725"
-    assert run(greeting, runtime)["messages"][0].content.endswith("do seu CPF.")
-    opening_session["name_context"]["source"] = "chat"
-    assert run(greeting, runtime) is None
-    monkeypatch.setattr(
-        tool_middleware, "SessionStore", lambda: SimpleNamespace(exists=lambda _: False)
-    )
-    assert run(greeting, runtime) is None
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
@@ -162,8 +125,12 @@ def test_usedigi_form_greeting_is_generated_without_requesting_identity(
         (2, "12345678901", False),
     ],
 )
-def test_fastcollect_hint_on_model_cpf_request(opening_session, scope, cpf, hint):
-    opening_session["portfolio_scope_id"] = scope
+@pytest.mark.parametrize(
+    "text", ["Quero pagar a minha dívida", "Oi, quero consultar meu contrato"]
+)
+def test_fastcollect_hint_on_model_cpf_request(opening_session, scope, cpf, hint, text):
+    tenant = "fastcollect" if scope == 5 else "usedigi"
+    opening_session.update(portfolio_scope_id=scope, portfolio_tenant_id=tenant)
     opening_session["fixture"]["cpf"] = cpf
     graph = create_agent(
         model=FakeMessagesListChatModel(
@@ -178,8 +145,9 @@ def test_fastcollect_hint_on_model_cpf_request(opening_session, scope, cpf, hint
     )
     result = asyncio.run(
         graph.ainvoke(
-            {"messages": [HumanMessage(content="Quero pagar a minha dívida")]},
+            {"messages": [HumanMessage(content=text)]},
             {"configurable": {"thread_id": "fastcollect-cpf-request"}},
+            context={"portfolio_context": {"scope_id": scope, "tenant_id": tenant}},
         )
     )
     reply = result["messages"][-1].content

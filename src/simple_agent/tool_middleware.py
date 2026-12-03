@@ -116,7 +116,12 @@ NAME_REQUEST = re.compile(
     r"(?:qual (?:e|seria) (?:o )?seu nome|como (?:voce|se) chama|"
     r"(?:informar|dizer|confirmar|passar).{0,100}(?:seu nome|nome completo))"
 )
-USEDIGI_FORM_GREETING = "usedigi_form_greeting"
+FORM_GREETING = "form_greeting"
+FORM_GREETING_INSTRUCTION = (
+    "\nSiga a etapa de abertura do Workflow. A pessoa só enviou uma saudação "
+    "e o nome já veio do formulário. Responda naturalmente à saudação e "
+    "pergunte como pode ajudar, sem solicitar dados de identificação."
+)
 GREETING_ONLY = re.compile(
     r"(?:oi|ola|opa|bom dia|boa tarde|boa noite)"
     r"(?:[ .,!?]+(?:sophia|bom dia|boa tarde|boa noite|tudo bem))*[ .,!?]*"
@@ -447,7 +452,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             acceptance
             and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
         )
-        if not action and (not scope or scope[0] != 2):
+        if not action and (not scope or scope[0] not in (2, 5)):
             return None
         allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
         if (
@@ -456,7 +461,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return None
         session = None
         if not action:
-            session = self._record_usedigi_acceptance(runtime, scope, messages)
+            session = self._record_free_text_acceptance(runtime, scope, messages)
             if session is None:
                 return None
         elif natural or decline_quote:
@@ -532,6 +537,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             natural=payment_quote.fastcollect_web_demo(session),
             scope_id=session.get("portfolio_scope_id"),
             context=runtime.context,
+            free_text=payment_quote.free_text_consent_enabled(runtime, session),
         ):
             if metadata.get("payment_agreement_created"):
                 text = "O acordo desta proposta já foi registrado."
@@ -560,15 +566,14 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         }
         return self._call_payment(args)
 
-    def _record_usedigi_acceptance(self, runtime, scope, messages):
+    def _record_free_text_acceptance(self, runtime, scope, messages):
         key = get_config()["configurable"]["thread_id"]
         sessions = SessionStore()
         session = sessions.read(key)
         pending = session.get("pending_payment_quote")
         if (
             not pending
-            or session.get("portfolio_scope_id") != 2
-            or scope != (2, session.get("portfolio_tenant_id"))
+            or not payment_quote.free_text_consent_enabled(runtime, session)
             or not session.get("identity_verified")
             or session.get("unbound_session")
             or session.get("agreements")
@@ -579,7 +584,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return None
         user = messages[-1]
         text = payment_quote.reply_to_current_quote(
-            messages, user.id, pending, scope_id=2, context=runtime.context
+            messages,
+            user.id,
+            pending,
+            natural=payment_quote.fastcollect_web_demo(session),
+            scope_id=scope[0],
+            context=runtime.context,
         )
         if not text:
             return None
@@ -587,13 +597,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if pending.get("acceptance_evidence") == evidence:
             return session
         if not negotiation_presentation.interprets_explicit_acceptance(
-            runtime.context, text
+            runtime.context, text, scope_id=scope[0]
         ):
             return None
         with sessions.transaction(key) as current:
             if (
-                (current.get("portfolio_scope_id"), current.get("portfolio_tenant_id"))
-                != scope
+                not payment_quote.free_text_consent_enabled(runtime, current)
                 or not current.get("identity_verified")
                 or current.get("unbound_session")
                 or current.get("agreements")
@@ -603,8 +612,9 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 return None
             current["pending_payment_quote"]["acceptance_evidence"] = evidence
             logger.info(
-                "QUOTE_CONSENT hostname=%s scope=2 status=accepted",
+                "QUOTE_CONSENT hostname=%s scope=%s status=accepted",
                 socket.gethostname(),
+                scope[0],
             )
             return current
 
@@ -1555,14 +1565,10 @@ def _opening_requests_identity(response: ModelResponse) -> bool:
 def _retry_premature_request(
     request: ModelRequest, response: ModelResponse
 ) -> ModelRequest | None:
-    if USEDIGI_FORM_GREETING in (getattr(request.model, "tags", None) or []):
+    if FORM_GREETING in (getattr(request.model, "tags", None) or []):
         if not _opening_requests_identity(response):
             return None
-        instruction = (
-            "\nSiga a etapa de abertura do Workflow. A pessoa só enviou uma saudação "
-            "e o nome já veio do formulário. Responda naturalmente à saudação e "
-            "pergunte como pode ajudar, sem solicitar dados de identificação."
-        )
+        instruction = FORM_GREETING_INSTRUCTION
     elif any(
         message.type == "ai"
         and not message.tool_calls
@@ -1599,7 +1605,7 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
     latest_human_text = _latest_human_text(request)
     session = SessionStore().read(key)
     tags = getattr(getattr(request, "model", None), "tags", None) or []
-    form_greeting = USEDIGI_FORM_GREETING in tags
+    form_greeting = FORM_GREETING in tags
     if form_greeting and _opening_requests_identity(response):
         raise RuntimeError("opening_identity_request_repeated")
     closed = "nostream" in tags and payment_quote.NO_MORE_OFFERS.search(
@@ -1677,52 +1683,6 @@ def _tool_error_message(request: ToolCallRequest, error: Exception) -> ToolMessa
 
 class FilterEnabledToolsMiddleware(AgentMiddleware):
     """Filter runtime tools, observe calls, and recover from expected failures."""
-
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state, runtime) -> dict[str, Any] | None:
-        messages = state.get("messages", [])
-        if len(messages) != 1 or messages[0].type != "human":
-            return None
-        greeting = _normalize(_plain_text(messages[0].content)).strip(" .,!?:;")
-        if greeting not in {"bom dia", "boa tarde", "boa noite"}:
-            return None
-        scope = portfolio_context(runtime)
-        if not scope or scope[0] != 5:
-            return None
-        key = get_config().get("configurable", {}).get("thread_id")
-        if not key:
-            return None
-        sessions = SessionStore()
-        if not sessions.exists(key):
-            return None
-        session = sessions.read(key)
-        if (
-            (session.get("portfolio_scope_id"), session.get("portfolio_tenant_id"))
-            != scope
-            or session.get("name_context") != {"provided": True, "source": "form"}
-            or session.get("unbound_session") is True
-            or session.get("identity_verified")
-        ):
-            return None
-        policy = policy_for(session)
-        if (
-            policy.cpf_mode != "first3"
-            or policy.secondary != "none"
-            or session.get("identity_attempts", 0) >= policy.max_attempts
-        ):
-            return None
-        content = _with_demo_cpf_hint(
-            f"{greeting.capitalize()}! {CPF_FIRST3_REPLY}", session
-        )
-        return {
-            "messages": [
-                AIMessage(content=content, response_metadata={"finish_reason": "stop"})
-            ],
-            "jump_to": "end",
-        }
-
-    async def abefore_model(self, state, runtime) -> dict[str, Any] | None:
-        return await asyncio.to_thread(self.before_model, state, runtime)
 
     @staticmethod
     def _allowed_tools(runtime) -> set[str] | None:
@@ -1834,7 +1794,7 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
         history = request.state.get("messages", request.messages)
         if (
             context_scope
-            and context_scope[0] == 2
+            and context_scope[0] in {2, 5}
             and session.get("name_context") == {"provided": True, "source": "form"}
             and not session.get("identity_verified")
             and not unbound
@@ -1846,11 +1806,15 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
         ):
             # Limit this turn to conversation and emit only the checked response.
             tools = []
+            if context_scope[0] == 5:
+                content = (
+                    content + FORM_GREETING_INSTRUCTION
+                    if isinstance(content, str)
+                    else [*content, {"type": "text", "text": FORM_GREETING_INSTRUCTION}]
+                )
             model = request.model
             overrides["model"] = model.model_copy(
-                update={
-                    "tags": [*(model.tags or []), "nostream", USEDIGI_FORM_GREETING]
-                }
+                update={"tags": [*(model.tags or []), "nostream", FORM_GREETING]}
             )
         tool_names = {tool.name for tool in tools}
         if "generate_payment_offer" in tool_names:
