@@ -177,7 +177,11 @@ def test_selected_factors_and_revocation(isolated):
         (2, {"provided": True, "source": "form"}, "<script> Silva", None),
         (2, {"provided": True, "source": "chat"}, "Rogério Silva", None),
         (2, {}, "Nome simulado", None),
-        (5, {"provided": True, "source": "form"}, "Rogério Silva", None),
+        (5, {"provided": True, "source": "form"}, "Ana-Clara Luz", "Ana-Clara"),
+        (5, {"provided": True, "source": "form"}, "<script> Silva", None),
+        (5, {"provided": True, "source": "chat"}, "Rogério Silva", None),
+        (5, {}, "Nome simulado", None),
+        (1, {"provided": True, "source": "form"}, "Rogério Silva", None),
     ],
 )
 def test_form_first_name_is_presentational_and_scoped(scope, context, name, expected):
@@ -206,7 +210,10 @@ def test_form_first_name_is_presentational_and_scoped(scope, context, name, expe
     assert matches(state, "123", "", "")
 
 
-def test_runtime_appends_pinned_policy_without_replacing_prompts(isolated, monkeypatch):
+@pytest.mark.parametrize("scope", [2, 5])
+def test_runtime_appends_pinned_policy_without_replacing_prompts(
+    isolated, monkeypatch, scope
+):
     from langchain.agents.middleware import ModelRequest
     from langgraph.runtime import Runtime
     from simple_agent import managed_graph, tool_middleware
@@ -221,7 +228,7 @@ def test_runtime_appends_pinned_policy_without_replacing_prompts(isolated, monke
     fixture["full_name"] = "Rogério Silva"
     SessionStore().create("prompt-test", fixture)
     with SessionStore().transaction("prompt-test") as session:
-        session["portfolio_scope_id"] = 2
+        session["portfolio_scope_id"] = scope
         session["name_context"] = {"provided": True, "source": "form"}
     request = ModelRequest(
         model=managed_graph.create_llm(),

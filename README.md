@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.28)
+# Agent Runtime — OKF simulator (0.22.29)
+
+## 0.22.29 — primeiro nome no contexto do chat FastCollect
+
+No escopo 5, o Workflow pode usar `customer_first_name` para chamar a pessoa
+pelo primeiro nome informado no formulário. A identidade continua dependendo
+dos fatores requeridos pela política da carteira.
 
 ## 0.22.28 — saudação inicial e aceite no chat FastCollect
 

@@ -71,7 +71,7 @@ def instructions(state: dict) -> str:
         if isinstance(name_context, dict) and name_context.get("provided") is True
         else ""
     )
-    if state.get("portfolio_scope_id") == 2 and name_context == {
+    if state.get("portfolio_scope_id") in (2, 5) and name_context == {
         "provided": True,
         "source": "form",
     }:
