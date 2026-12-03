@@ -1,6 +1,7 @@
 """Bind a confirmation to the exact quote shown in the previous turn."""
 
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 import re
 from typing import Any
 
@@ -461,40 +462,64 @@ def installment_limit_reply(limit) -> str | None:
     return f"{text} Se houver entrada, ela conta como um dos pagamentos."
 
 
-def confirmed_quote(
+def reply_to_current_quote(
     messages, message_id, pending, *, natural: bool = False, scope_id: int | None = None
-) -> bool:
-    """Only a standalone affirmative following the server-rendered terms can settle."""
+) -> str:
+    """Return the user's text only when replying to the current displayed terms."""
     if not pending or not message_id:
-        return False
+        return ""
     history = iter(reversed(messages))
     latest = next((m for m in history if m.type == "human"), None)
     shown = next(history, None)
     if latest is None or latest.id != message_id or shown is None or shown.type != "ai":
-        return False
-    text = reply_text(latest.content)
-    if not (
-        acceptance(text)
-        or (
-            (natural or scope_id == 2)
-            and natural_quote_acceptance(text, scope_id=scope_id)
-        )
-    ):
-        return False
+        return ""
     offer = pending["offer"]
     source_id = offer.get("source_message_id")
     if not source_id or source_id == message_id:
-        return False
+        return ""
     standard = preview(offer, pending["method"])
     configured = preview(offer, pending["method"], natural=natural, scope_id=scope_id)
     style = shown.additional_kwargs.get("negotiation_style")
     if natural and isinstance(style, str) and style in negotiation_presentation.STYLES:
         configured = negotiation_presentation.render(configured, style, stage="quote")
-    return (
+    if (
         shown.additional_kwargs.get("payment_quote_id") == offer["offer_id"]
         and (
             shown.content == standard
             or ((natural or scope_id == 2) and shown.content == configured)
         )
         and next((m.id for m in history if m.type == "human"), None) == source_id
+    ):
+        return reply_text(latest.content)
+    return ""
+
+
+def acceptance_evidence(pending: dict, message_id: str, text: str) -> dict:
+    return {
+        "offer_id": pending["offer"]["offer_id"],
+        "message_id": message_id,
+        "answer_sha256": sha256(text.encode("utf-8")).hexdigest(),
+    }
+
+
+def confirmed_quote(
+    messages, message_id, pending, *, natural: bool = False, scope_id: int | None = None
+) -> bool:
+    text = reply_to_current_quote(
+        messages, message_id, pending, natural=natural, scope_id=scope_id
+    )
+    return bool(
+        text
+        and (
+            acceptance(text)
+            or (
+                (natural or scope_id == 2)
+                and natural_quote_acceptance(text, scope_id=scope_id)
+            )
+            or (
+                scope_id == 2
+                and pending.get("acceptance_evidence")
+                == acceptance_evidence(pending, message_id, text)
+            )
+        )
     )
