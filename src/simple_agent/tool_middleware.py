@@ -6,6 +6,7 @@ import asyncio
 import logging
 import socket
 import unicodedata
+from datetime import datetime, timezone
 from time import perf_counter
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
@@ -434,7 +435,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             limit_reply = payment_quote.installment_limit_reply(
                 metadata.get("installment_limit")
             )
-        if not (
+        action = (
             stop
             or acknowledge
             or retry
@@ -442,10 +443,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             or entry
             or natural
             or decline_quote
-        ) and not (
+        ) or (
             acceptance
             and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
-        ):
+        )
+        if not action and (not scope or scope[0] != 2):
             return None
         allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
         if (
@@ -453,7 +455,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         ) or "generate_payment_offer" not in registry.enabled_names():
             return None
         session = None
-        if natural or decline_quote:
+        if not action:
+            session = self._record_usedigi_acceptance(runtime, scope, messages)
+            if session is None:
+                return None
+        elif natural or decline_quote:
             key = get_config()["configurable"]["thread_id"]
             session = SessionStore().read(key)
             usedigi = (
@@ -552,6 +558,54 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             "discount_percentage": pending.get("requested_discount"),
         }
         return self._call_payment(args)
+
+    def _record_usedigi_acceptance(self, runtime, scope, messages):
+        key = get_config()["configurable"]["thread_id"]
+        sessions = SessionStore()
+        session = sessions.read(key)
+        pending = session.get("pending_payment_quote")
+        if (
+            not pending
+            or session.get("portfolio_scope_id") != 2
+            or scope != (2, session.get("portfolio_tenant_id"))
+            or not session.get("identity_verified")
+            or session.get("unbound_session")
+            or session.get("agreements")
+        ):
+            return None
+        expires_at = datetime.fromisoformat(pending["offer"]["expires_at"])
+        if datetime.now(timezone.utc) >= expires_at:
+            return None
+        user = messages[-1]
+        text = payment_quote.reply_to_current_quote(
+            messages, user.id, pending, scope_id=2
+        )
+        if not text:
+            return None
+        evidence = payment_quote.acceptance_evidence(pending, user.id, text)
+        if pending.get("acceptance_evidence") == evidence:
+            return session
+        if not negotiation_presentation.interprets_explicit_acceptance(
+            runtime.context, text
+        ):
+            return None
+        with sessions.transaction(key) as current:
+            if (
+                (current.get("portfolio_scope_id"), current.get("portfolio_tenant_id"))
+                != scope
+                or not current.get("identity_verified")
+                or current.get("unbound_session")
+                or current.get("agreements")
+                or current.get("pending_payment_quote") != pending
+                or datetime.now(timezone.utc) >= expires_at
+            ):
+                return None
+            current["pending_payment_quote"]["acceptance_evidence"] = evidence
+            logger.info(
+                "QUOTE_CONSENT hostname=%s scope=2 status=accepted",
+                socket.gethostname(),
+            )
+            return current
 
     def _payment_modality(self, runtime, text, metadata, messages):
         scope = portfolio_context(runtime)

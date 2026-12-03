@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.22.24)
+# Agent Runtime — OKF simulator (0.22.25)
+
+## 0.22.25 — aceite em linguagem livre na homologação UseDigi
+
+Após a prévia vigente, uma resposta fora das formas já reconhecidas passa
+por uma análise curta de intenção no escopo 2. Uma confirmação explícita
+fica vinculada à mensagem e à oferta exibida. A ferramenta revalida os
+termos e a vigência antes de criar o acordo simulado. Dúvida, condição e
+indisponibilidade da análise deixam a negociação em aberto.
 
 ## 0.22.24 — aceite da proposta UseDigi
 
