@@ -16,7 +16,7 @@ from simple_agent.services.identity_policy import (
     fastcollect_demo_cpf_step,
     normalized_name,
 )
-from simple_agent.services.installment_intent import installment_intent
+from simple_agent.services.installment_intent import InstallmentIntent, installment_intent
 from simple_agent.services.payment_quote import (
     acceptance,
     natural_quote_acceptance,
@@ -30,14 +30,20 @@ CONDITIONS = {
 }
 SELECT_CONDITION = "Você prefere pagar à vista por PIX ou em 2 ou 3 vezes por boleto?"
 ADDRESS = re.compile(
-    r"(?:(?:o |meu )?e[- ]?mail(?: [ée])?(?: *: *| +)|"
-    r"(?:pode enviar para|envie para|manda para|[ée]) +)?"
+    r"(?:(?:(?:o )?meu |o )?e[- ]?mail(?: correto| novo)?(?: [ée])?(?: *: *| +)|"
+    r"(?:(?:o )?correto [ée]|pode enviar para|envie para|manda para|[ée]) +)?"
     r"([a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)+)[.!]?",
     re.I,
 )
 SENT_REPLY = "Enviei o resumo por e-mail. Posso te ajudar com mais alguma coisa?"
 FAILED_REPLY = "Não consegui confirmar o envio do resumo por e-mail."
 CANCEL = re.compile(r"^(?:n[aã]o(?: quero\b|[.!]?$)|cancel\w*\b|desist\w*\b)")
+EMAIL_CORRECTION = re.compile(
+    r"\b(?:errei|errad[oa]|corrigir|corrig[eo]|trocar|mudar|atualizar|"
+    r"outro|novo|correto|reenvi\w*|mandar novamente|enviar de novo)\b"
+)
+EMAIL_WORD = re.compile(r"\b(?:e[- ]?mail|endere[cç]o)\b")
+CORRECTION_PROMPT = "Pode me informar o e-mail correto para enviarmos o mesmo resumo?"
 
 
 def _accepts(text: str) -> bool:
@@ -54,15 +60,27 @@ def _accepts(text: str) -> bool:
     )
 
 
-def _requested_installments(text: str, default_boleto: int = 3) -> int | None:
-    text = negotiation_revision(normalized_name(text)).strip(" .!?").removeprefix("eu ")
-    text = re.sub(r"^(?:parcelado|posso pagar|sim,? mas) (?=em )", "", text)
-    intent = installment_intent(
+def _installment_choice(text: str) -> InstallmentIntent | None:
+    return installment_intent(
         text,
         awaiting_count=not re.fullmatch(r"[0-9]{3}", text),
         installment_context=True,
         date_pending=False,
     )
+
+
+def _choice_text(text: str) -> str:
+    text = negotiation_revision(normalized_name(text)).strip(" .!?").removeprefix("eu ")
+    return re.sub(
+        r"^(?:parcelado|posso pagar|sim,? mas|(?:voce )?(?:consegue|pode) parcelar) (?=em )",
+        "",
+        text,
+    )
+
+
+def _requested_installments(text: str, default_boleto: int = 3) -> int | None:
+    text = _choice_text(text)
+    intent = _installment_choice(text)
     if intent and intent.kind == "choose":
         count = intent.counts[0]
         if count == 1:
@@ -124,6 +142,21 @@ def demo_summary_reply(
         else "As condições desta simulação estão indisponíveis no momento."
     )
     displayed = state.get("fastcollect_demo_summary") or {}
+    if (
+        displayed.get("status") == "sent"
+        and EMAIL_WORD.search(message)
+        and EMAIL_CORRECTION.search(message)
+        and not re.search(r"\b(?:nao|não|nem|nunca)\b", message)
+    ):
+        with session_store.transaction(key) as session:
+            summary = session.get("fastcollect_demo_summary") or {}
+            if summary != displayed:
+                return None
+            summary["status"] = "awaiting_corrected_email"
+        if not address:
+            return negotiation_presentation.demo_transition(
+                context, "correct_email", CORRECTION_PROMPT
+            )
     default_boleto = (
         displayed.get("installments", 3)
         if displayed.get("choice") == "boleto"
@@ -168,7 +201,9 @@ def demo_summary_reply(
         and not accepted
         and not semantic_acceptance
         and not CANCEL.search(message)
-        and displayed.get("status") not in {"sent", "failed", "sending"}
+        and displayed.get("status") not in {
+            "sent", "failed", "sending", "awaiting_corrected_email",
+        }
     ):
         offer_count = displayed["installments"] if previous_offer else None
         intent = negotiation_presentation.interpret_demo_payment_choice(
@@ -190,8 +225,35 @@ def demo_summary_reply(
             "FORA_DAS_OPCOES": 0,
         }.get(intent)
         requested = interpreted_choice
+    alternative = ""
+    if requested == 0 and conditions and policy_from_workflow:
+        parsed = _installment_choice(_choice_text(choice_text))
+        if parsed and parsed.kind == "choose":
+            count = parsed.counts[0]
+            if count in conditions:
+                requested = count
+            elif count > 1:
+                requested = max(conditions)
+            if requested in conditions:
+                above_limit = count > max(conditions)
+                action = "installment_limit" if above_limit else "payment_alternative"
+                fallback = (
+                    "O número de parcelas solicitado passa do limite disponível."
+                    if above_limit else "Essa combinação de pagamento não está disponível."
+                )
+                alternative = negotiation_presentation.demo_transition(
+                    context, action, fallback
+                ) + " "
     if not (displayed or requested is not None or accepted or "@" in message):
         return None
+    if (
+        displayed.get("status") == "awaiting_corrected_email"
+        and not address
+        and not CANCEL.search(message)
+    ):
+        return negotiation_presentation.demo_transition(
+            context, "correct_email", CORRECTION_PROMPT
+        )
     with session_store.transaction(key) as session:
         if fastcollect_demo_cpf_step(session) != "completed":
             return None
@@ -205,31 +267,15 @@ def demo_summary_reply(
                     else FAILED_REPLY
                 )
             return None
-        if requested is not None:
-            if interpreted_choice is not None and summary != displayed:
+        correcting = status == "awaiting_corrected_email"
+        if correcting and not address:
+            if CANCEL.search(message):
+                summary["status"] = "sent"
+                return "Tudo bem. O resumo anterior continua registrado."
+            return None
+        if requested is not None and not correcting:
+            if (interpreted_choice is not None or alternative) and summary != displayed:
                 return _presented_offer(summary) if status == "offered" else None
-            alternative = ""
-            if (
-                requested == 0
-                and conditions
-                and AUTHORIZED_CONDITIONS.search(workflow or "")
-            ):
-                parsed = installment_intent(
-                    normalized_name(message).strip(" .!?"),
-                    awaiting_count=True,
-                    installment_context=True,
-                    date_pending=False,
-                )
-                if parsed and parsed.kind == "choose":
-                    count = parsed.counts[0]
-                    if count in conditions:
-                        requested = count
-                    elif count > 1:
-                        requested = max(conditions)
-                    if requested in conditions:
-                        alternative = (
-                            "Para esse pedido, a condição disponível é a seguinte. "
-                        )
             if requested not in conditions:
                 session.pop("fastcollect_demo_summary", None)
                 if not conditions:
@@ -258,7 +304,7 @@ def demo_summary_reply(
                 )
             session["fastcollect_demo_summary"] = quote
             return _presented_offer(quote)
-        if status != "pending":
+        if status != "pending" and not correcting:
             if status != "offered" or not (accepted or semantic_acceptance or address):
                 if CANCEL.search(message):
                     session.pop("fastcollect_demo_summary", None)
@@ -294,8 +340,13 @@ def demo_summary_reply(
         if len(recipient) > 254:
             return "Pode informar seu e-mail no formato nome@exemplo.com?"
         summary["status"] = "sending"
+        dispatch_key = key
+        if correcting:
+            correction_number = summary.get("correction_number", 0) + 1
+            summary["correction_number"] = correction_number
+            dispatch_key = f"{key}:correction:{correction_number}"
         payload = {
-            "request_id": str(uuid5(NAMESPACE_URL, f"fastcollect-demo-summary:{key}")),
+            "request_id": str(uuid5(NAMESPACE_URL, f"fastcollect-demo-summary:{dispatch_key}")),
             "name": session["fastcollect_demo_display_name"],
             "choice": summary["choice"],
             "to": recipient,

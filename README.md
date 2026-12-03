@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.36)
+# Agent Runtime — OKF simulator (0.22.37)
+
+## 0.22.37 — conversa sobre limite e correção de e-mail na FastCollect
+
+Na demonstração web do escopo 5, Sophia explica a alternativa prevista no
+Workflow. Um pedido explícito de correção permite coletar o endereço atualizado
+e reenviar o resumo da mesma proposta aceita.
 
 ## 0.22.36 — registro da proposta parcelada na FastCollect
 
