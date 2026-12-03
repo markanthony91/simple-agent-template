@@ -2019,7 +2019,11 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             phases["model_prepare"] = (perf_counter() - phase) * 1000
             if FASTCOLLECT_DEMO_CPF_MODE in (observed.model.tags or []):
                 key = get_config()["configurable"]["thread_id"]
-                if reply := demo_summary_reply(observed.state.get("messages", []), key):
+                if reply := demo_summary_reply(
+                    observed.state.get("messages", []),
+                    key,
+                    context=observed.runtime.context,
+                ):
                     return ModelResponse(result=[AIMessage(content=reply)])
             phase = perf_counter()
             response = self._completed(handler(observed))
@@ -2050,7 +2054,10 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             if FASTCOLLECT_DEMO_CPF_MODE in (observed.model.tags or []):
                 key = get_config()["configurable"]["thread_id"]
                 if reply := await asyncio.to_thread(
-                    demo_summary_reply, observed.state.get("messages", []), key
+                    demo_summary_reply,
+                    observed.state.get("messages", []),
+                    key,
+                    context=observed.runtime.context,
                 ):
                     return ModelResponse(result=[AIMessage(content=reply)])
             phase = perf_counter()
