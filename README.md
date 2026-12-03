@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.35)
+# Agent Runtime — OKF simulator (0.22.36)
+
+## 0.22.36 — registro da proposta parcelada na FastCollect
+
+O Runtime registra pedidos explícitos como “posso pagar em 2 vezes?” e
+trata “sim, mas em 2 vezes” como contraproposta. O aceite fica vinculado à
+condição que foi registrada e apresentada.
 
 ## 0.22.35 — proposta da demonstração FastCollect a partir do Workflow
 
