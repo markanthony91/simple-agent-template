@@ -45,7 +45,19 @@ def test_demo_profile_validates_identity_fields():
         ("52998224725", "2", "2", None, True, 200, False),
     ],
 )
-@pytest.mark.parametrize("use_demo_workflow", [False, True])
+@pytest.mark.parametrize(
+    "workflow_title,demo_setting,use_demo_workflow",
+    [
+        ("# Workflow operacional", None, False),
+        (FASTCOLLECT_DEMO_WORKFLOW, None, True),
+        (
+            "# Workflow de demonstração v2 — FastCollect · Cartão de crédito PF · Escopo 5",
+            "true",
+            True,
+        ),
+        (FASTCOLLECT_DEMO_WORKFLOW, "false", False),
+    ],
+)
 def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
     monkeypatch,
     cpf,
@@ -55,6 +67,8 @@ def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
     binding_matches,
     expected,
     binding_checked,
+    workflow_title,
+    demo_setting,
     use_demo_workflow,
 ):
     assistant = "00000000-0000-4000-8000-000000000005"
@@ -90,6 +104,10 @@ def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
             fetchone=lambda: {"thread_id": args[0], "metadata": args[1].obj}
         )
 
+    if demo_setting is None:
+        monkeypatch.delenv("FASTCOLLECT_WEB_DEMO_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("FASTCOLLECT_WEB_DEMO_ENABLED", demo_setting)
     monkeypatch.setenv("OSS_RUNTIME_API_TOKEN", runtime_token)
     monkeypatch.setenv("CHANNEL_CONSOLE_URL", "https://channels.example.test")
     monkeypatch.setattr(
@@ -109,9 +127,7 @@ def test_thread_create_fastcollect_cpf_requires_matching_m2m_binding(
         lambda *_args: {
             "context": {
                 "portfolio_context": {"scope_id": assistant_scope, "tenant_id": "demo"},
-                "active_workflow": FASTCOLLECT_DEMO_WORKFLOW + "\n\nDemonstração"
-                if use_demo_workflow
-                else "# Workflow operacional",
+                "active_workflow": workflow_title + "\n\nDemonstração",
             }
         },
     )

@@ -739,8 +739,11 @@ async def thread_create(request):
             return _response({"detail": "invalid_demo_scope"}, 400)
         raw_profile = body["demo_profile"]
         workflow = context.get("active_workflow")
+        demo_enabled = os.getenv("FASTCOLLECT_WEB_DEMO_ENABLED")
         demo_workflow = (
-            isinstance(workflow, str)
+            demo_enabled.strip().casefold() == "true"
+            if demo_enabled is not None
+            else isinstance(workflow, str)
             and workflow.strip().partition("\n")[0].rstrip()
             == FASTCOLLECT_DEMO_WORKFLOW
         )

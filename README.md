@@ -1,4 +1,13 @@
-# Agent Runtime — OKF simulator (0.22.32)
+# Agent Runtime — OKF simulator (0.22.33)
+
+## 0.22.33 — continuidade da demonstração FastCollect
+
+Configure `FASTCOLLECT_WEB_DEMO_ENABLED=true` no Runtime do portal de
+homologação para ativar a jornada fictícia na carteira 5 pela credencial
+autenticada. O título do Workflow pode ser editado. Novas conversas guardam
+a etapa dos três dígitos e a condição apresentada, incluindo pagamento à
+vista ou boleto em duas ou três vezes. O aceite confirma essa condição e o
+Canais usa o mesmo número de parcelas no e-mail.
 
 ## 0.22.32 — aceite e envio confiáveis na demonstração FastCollect
 
