@@ -1,4 +1,16 @@
-# Agent Runtime — OKF simulator (0.22.29)
+# Agent Runtime — OKF simulator (0.22.30)
+
+## 0.22.30 — etapa fictícia de CPF no chat de demonstração FastCollect
+
+No escopo 5, use `# Workflow de demonstração — FastCollect · Escopo 5` como
+primeira linha do Workflow ativo e abra uma nova conversa pelo portal
+autenticado. Após a Sophia pedir os três dígitos fictícios, o Runtime aceita
+qualquer sequência de três algarismos na etapa esperada, incluindo zeros à
+esquerda. Depois do aceite, a sessão conserva essa etapa concluída.
+
+A sessão contém apenas o contexto de demonstração e permite apresentar as
+condições fictícias do Workflow. O envio de e-mail exige a integração de
+resumo da demonstração. A autenticação operacional continua separada.
 
 ## 0.22.29 — primeiro nome no contexto do chat FastCollect
 

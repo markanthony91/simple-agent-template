@@ -6,6 +6,29 @@ import unicodedata
 from simple_agent.services.simulator_schema import IdentityPolicy
 
 FASTCOLLECT_DEMO_CPF = "12345678901"
+FASTCOLLECT_DEMO_WORKFLOW = "# Workflow de demonstração — FastCollect · Escopo 5"
+
+
+def fastcollect_demo_cpf_step(state: dict) -> str | None:
+    step = state.get("fastcollect_demo_cpf_step")
+    if (
+        state.get("portfolio_scope_id") == 5
+        and state.get("unbound_session") is True
+        and step in ("not_requested", "awaiting", "completed")
+    ):
+        return step
+    return None
+
+
+def demo_display_name(full_name: str | None) -> str:
+    parts = unicodedata.normalize("NFC", full_name or "").split(maxsplit=1)
+    first_name = parts[0] if parts else ""
+    if (
+        1 <= len(first_name) <= 64
+        and first_name.translate(str.maketrans("", "", "-'’")).isalpha()
+    ):
+        return first_name
+    return "CLIENTE"
 
 
 def digits(value: str) -> str:

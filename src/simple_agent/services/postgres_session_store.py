@@ -19,7 +19,10 @@ from simple_agent.services.boleto_store import second_copy_result
 from simple_agent.services.session_store import validate_thread_id
 from simple_agent.services.simulator_store import SimulatorStore
 from simple_agent.services.simulator_schema import normalize_fixture
-from simple_agent.services.identity_policy import FASTCOLLECT_DEMO_CPF
+from simple_agent.services.identity_policy import (
+    FASTCOLLECT_DEMO_CPF,
+    demo_display_name,
+)
 from simple_agent.tool_timing import timed_phase
 
 
@@ -42,7 +45,12 @@ class PostgresSessionStore:
             self.pool = _pool(dsn)
 
     @staticmethod
-    def _initial_state(*, fixture: dict | None = None, demo: bool = False) -> dict:
+    def _initial_state(
+        *,
+        fixture: dict | None = None,
+        demo: bool = False,
+        snapshot_id: str | None = "",
+    ) -> dict:
         state = {
             "identity_verified": False,
             "offers": {},
@@ -50,7 +58,9 @@ class PostgresSessionStore:
             "payments": {},
             "deliveries": {},
             "receipts": {},
-            "snapshot_id": PersistentOKFStore().active_bundle_id(),
+            "snapshot_id": PersistentOKFStore().active_bundle_id()
+            if snapshot_id == ""
+            else snapshot_id,
         }
         if fixture is not None:
             state["fixture"] = fixture
@@ -210,6 +220,7 @@ class PostgresSessionStore:
         demo_profile: dict | None = None,
         name_provided: bool = False,
         authenticated_fastcollect_demo: bool = False,
+        demo_cpf_step: bool = False,
     ) -> bool:
         """Pin a Playground session without falling back to the global fixture."""
         key = validate_thread_id(key)
@@ -220,13 +231,28 @@ class PostgresSessionStore:
         if type(name_provided) is not bool or (name_provided and demo_profile is None):
             raise ValueError("invalid_name_origin")
         tenant_id = tenant_id.strip()
+        workflow_demo = (
+            demo_cpf_step
+            and authenticated_fastcollect_demo
+            and scope_id == 5
+            and demo_profile is not None
+        )
 
         def fresh() -> dict:
-            state = self._initial_state()
-            if snapshot_id != "":
-                state["snapshot_id"] = snapshot_id
+            state = self._initial_state(
+                snapshot_id=None if workflow_demo else snapshot_id
+            )
             state["portfolio_scope_id"] = scope_id
             state["portfolio_tenant_id"] = tenant_id
+            if workflow_demo:
+                state.update(
+                    unbound_session=True,
+                    fastcollect_demo_cpf_step="not_requested",
+                    fastcollect_demo_display_name=demo_display_name(
+                        demo_profile.get("full_name") if name_provided else None
+                    ),
+                )
+                return state
             simulator = SimulatorStore.for_portfolio(scope_id)
             if simulator.exists():
                 fixture = simulator.load()
