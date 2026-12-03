@@ -51,6 +51,12 @@ System Prompt placeholders are not inferred or rendered by this contract.
 Both are temporary sources. When portfolio configuration owns these fields, the
 authenticated future route must resolve them from the selected portfolio instead.
 
+For the UseDigi web demo (scope 2), the model also receives
+`customer_first_name` as unverified presentation data when the name came
+from the session's form. The Workflow can refer to that field when
+personalization is appropriate. It is supplied as context data, separate
+from template rendering and identity verification.
+
 Channel template rendering is already enforced by Zerai Canais: SMS is rendered
 before transport, Meta receives approved template parameters, and ElevenLabs
 receives `dynamic_variables`. The future route still must map session fields into

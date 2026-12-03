@@ -168,6 +168,44 @@ def test_selected_factors_and_revocation(isolated):
         assert "verification_id" not in state
 
 
+@pytest.mark.parametrize(
+    "scope,context,name,expected",
+    [
+        (2, {"provided": True, "source": "form"}, "  Rogério Silva ", "Rogério"),
+        (2, {"provided": True, "source": "form"}, "Ana-Clara Luz", "Ana-Clara"),
+        (2, {"provided": True, "source": "form"}, "   ", None),
+        (2, {"provided": True, "source": "form"}, "<script> Silva", None),
+        (2, {"provided": True, "source": "chat"}, "Rogério Silva", None),
+        (2, {}, "Nome simulado", None),
+        (5, {"provided": True, "source": "form"}, "Rogério Silva", None),
+    ],
+)
+def test_form_first_name_is_presentational_and_scoped(scope, context, name, expected):
+    state = {
+        "portfolio_scope_id": scope,
+        "name_context": context,
+        "identity_verified": False,
+        "fixture": {
+            "full_name": name,
+            "cpf": "12345678900",
+            "identity_policy": {"cpf_mode": "first3", "secondary": "none"},
+            "debt": {"current_amount": "731.82"},
+        },
+    }
+    prompt = instructions(state)
+    if expected:
+        assert f'"customer_first_name": "{expected}"' in prompt
+    else:
+        assert "customer_first_name" not in prompt
+    if name.strip():
+        assert name.strip() not in prompt
+    assert state["fixture"]["cpf"] not in prompt
+    assert state["fixture"]["debt"]["current_amount"] not in prompt
+    assert "Identidade validada: não" in prompt
+    assert not matches(state, "", "", "")
+    assert matches(state, "123", "", "")
+
+
 def test_runtime_appends_pinned_policy_without_replacing_prompts(isolated, monkeypatch):
     from langchain.agents.middleware import ModelRequest
     from langgraph.runtime import Runtime
@@ -180,7 +218,11 @@ def test_runtime_appends_pinned_policy_without_replacing_prompts(isolated, monke
     )
     fixture = SimulatorStore().load()
     fixture["creditor_name"] = "Fastpay"
+    fixture["full_name"] = "Rogério Silva"
     SessionStore().create("prompt-test", fixture)
+    with SessionStore().transaction("prompt-test") as session:
+        session["portfolio_scope_id"] = 2
+        session["name_context"] = {"provided": True, "source": "form"}
     request = ModelRequest(
         model=managed_graph.create_llm(),
         messages=[],
@@ -210,12 +252,14 @@ def test_runtime_appends_pinned_policy_without_replacing_prompts(isolated, monke
             "CUSTOM_WORKFLOW",
             "Sophia",
             '"creditor": "Fastpay"',
+            '"customer_first_name": "Rogério"',
             "CPF completo",
             "Tentativas restantes: 3",
         )
     )
     assert "{{credor}}" not in text
     assert "{{nome_agente}}" not in text
+    assert "Rogério Silva" not in text
     monkeypatch.setattr(tool_middleware, "get_config", lambda: {})
     with pytest.raises(ValueError, match="server_thread_id_required"):
         tool_middleware.filter_enabled_tools._filtered_request(request)

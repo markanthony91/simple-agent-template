@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.25)
+# Agent Runtime — OKF simulator (0.22.26)
+
+## 0.22.26 — primeiro nome no contexto do chat UseDigi
+
+No escopo 2, o Workflow pode usar `customer_first_name` para personalizar
+respostas com o primeiro nome informado no formulário da conversa. O dado
+serve para apresentação. A identificação e a consulta de contrato seguem
+a política da carteira.
 
 ## 0.22.25 — aceite em linguagem livre na homologação UseDigi
 
