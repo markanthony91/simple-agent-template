@@ -56,6 +56,7 @@ def _accepts(text: str) -> bool:
 
 def _requested_installments(text: str, default_boleto: int = 3) -> int | None:
     text = negotiation_revision(normalized_name(text)).strip(" .!?").removeprefix("eu ")
+    text = re.sub(r"^(?:parcelado|posso pagar|sim,? mas) (?=em )", "", text)
     intent = installment_intent(
         text,
         awaiting_count=not re.fullmatch(r"[0-9]{3}", text),

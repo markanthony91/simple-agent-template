@@ -316,8 +316,9 @@ def test_demo_free_text_consent_does_not_apply_to_changed_installments(
     "phrase,classification,installments",
     [
         ("quero pagar em 2x", "SEM_ESCOLHA", 2),
-        ("parcelado em 2 vezes", "BOLETO_2", 2),
-        ("posso pagar em 2 vezes?", "BOLETO_2", 2),
+        ("parcelado em 2 vezes", "SEM_ESCOLHA", 2),
+        ("posso pagar em 2 vezes?", "SEM_ESCOLHA", 2),
+        ("sim, mas em 2 vezes", "SEM_ESCOLHA", 2),
         ("só fecho se for em duas vezes", "BOLETO_2", 2),
         ("pagar a vista", "PIX", 1),
         ("quero dividir em cinco", "FORA_DAS_OPCOES", 0),
@@ -359,7 +360,13 @@ def test_demo_registers_payment_choice_in_free_language(
     reply = demo_summary.demo_summary_reply
 
     offer = reply([HumanMessage(content=phrase)], key, context={})
-    assert classified == ([] if phrase == "quero pagar em 2x" else [phrase.casefold()])
+    explicit = phrase in {
+        "quero pagar em 2x",
+        "parcelado em 2 vezes",
+        "posso pagar em 2 vezes?",
+        "sim, mas em 2 vezes",
+    }
+    assert classified == ([] if explicit else [phrase.casefold()])
     if not installments:
         assert offer == (demo_summary.SELECT_CONDITION if installments == 0 else None)
         assert "fastcollect_demo_summary" not in sessions.read(key)
