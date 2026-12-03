@@ -2,8 +2,8 @@
 
 ## 0.22.24 — aceite da proposta UseDigi
 
-No escopo 2, respostas como “sim”, “confirmado”, “de acordo”, “fechado” e
-“pode seguir” são aceitas quando respondem diretamente à prévia vigente. A
+No escopo 2, respostas como “sim”, “confirmado”, “combinado”, “concordo com a
+proposta” e “pode seguir” são aceitas diretamente após a prévia vigente. A
 ferramenta confere o vínculo com a prévia e os termos da proposta antes de
 registrar o acordo. Respostas ambíguas, negativas ou condicionais continuam
 sem autorizar o registro.

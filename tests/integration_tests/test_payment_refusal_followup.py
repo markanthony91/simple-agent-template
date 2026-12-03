@@ -70,7 +70,19 @@ def conversation(rt, *responses, guard=False, context=None):
 
 @pytest.mark.parametrize(
     "acceptance",
-    ["Aceito", "Sim", "CONFIRMADO!", "De acordo", "Fechado", "Pode seguir"],
+    [
+        "Aceito",
+        "Sim",
+        "CONFIRMADO!",
+        "De acordo",
+        "Fechado",
+        "Pode seguir",
+        "Combinado",
+        "Concordo com a proposta",
+        "Autorizo a proposta",
+        "Eu aceito nessas condições",
+        "Tá fechado",
+    ],
 )
 def test_usedigi_quote_requests_confirmation_without_a_prescribed_phrase(
     isolated, acceptance

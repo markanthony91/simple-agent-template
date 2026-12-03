@@ -402,8 +402,14 @@ def acceptance(text):
 
 def natural_quote_acceptance(text: str, *, scope_id: int | None = None) -> bool:
     if scope_id == 2 and re.fullmatch(
-        r"(?:sim,? )?(?:(?:est[aá] )?confirmad[oa]|(?:(?:estou|t[oô]) )?de acordo"
-        r"|fechado|fechou|pode (?:fechar|confirmar)|vamos fechar)(?:,? por favor)?[.!]?",
+        r"(?:sim[,.]? )?(?:"
+        r"(?:eu )?(?:aceito|confirmo(?: que aceito)?|concordo|autorizo|aprovo)"
+        r"|(?:(?:est[aá]|t[aá]) )?(?:confirmad[oa]|fechado|combinado)"
+        r"|(?:(?:estou|t[oô]) )?de acordo|fechou"
+        r"|(?:pode|quero|vamos) (?:fechar|confirmar|concluir|seguir|prosseguir))"
+        r"(?: (?:(?:com )?(?:(?:a|esta|essa) proposta|(?:o|este|esse) acordo"
+        r"|(?:os|estes|esses) termos|(?:as|estas|essas) condi[cç][oõ]es)"
+        r"|(?:nestas|nessas) condi[cç][oõ]es))?(?:,? por favor)?[.!]*",
         text,
     ):
         return True

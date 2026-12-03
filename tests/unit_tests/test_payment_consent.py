@@ -109,8 +109,12 @@ def test_simulation_with_complete_terms_and_retries_only_issues_after_consent(is
         (5, "form", "Confirmado", False),
         (2, "form", "Sim", True),
         (2, "chat", "Confirmado", True),
+        (2, "form", "Combinado", True),
+        (2, "form", "Eu aceito nessas condições", True),
+        (2, "form", "Autorizo a proposta", True),
         (7, "form", "Sim", False),
         (7, "form", "Confirmado", False),
+        (7, "form", "Autorizo a proposta", False),
     ],
 )
 def test_natural_acceptance_of_preexisting_quote_is_scoped(
@@ -146,6 +150,9 @@ def test_natural_acceptance_of_preexisting_quote_is_scoped(
         "Não está confirmado.",
         "Confirmado, mas só se tiver desconto.",
         "Fechado?",
+        "Concordo se puder ser em duas vezes.",
+        "Autorizo, mas prefiro boleto.",
+        "Eu aceito nessas condições?",
     ],
 )
 def test_conditional_negative_and_ambiguous_answers_leave_financial_state_empty(
