@@ -59,7 +59,7 @@ def _requested_installments(text: str, default_boleto: int = 3) -> int | None:
     if intent and intent.kind == "choose":
         count = intent.counts[0]
         return count if count in (2, 3) and intent.method != "pix" else 0
-    prefix = r"(?:(?:quero|prefiro|pode ser)(?: pagar)? )?"
+    prefix = r"(?:(?:quero|prefiro|pode ser) )?(?:pagar )?"
     if re.fullmatch(
         prefix + r"(?:a vista(?: (?:no|via|por) pix)?|(?:no |via |por )?pix)", text
     ):
