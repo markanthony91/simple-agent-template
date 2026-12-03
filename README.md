@@ -1,4 +1,9 @@
-# Agent Runtime — OKF simulator (0.22.33)
+# Agent Runtime — OKF simulator (0.22.34)
+
+## 0.22.34 — escolha de pagamento à vista na demonstração FastCollect
+
+O Runtime reconhece “pagar à vista” como escolha do PIX, registra a condição
+na conversa e avança ao pedido de e-mail após o aceite.
 
 ## 0.22.33 — continuidade da demonstração FastCollect
 

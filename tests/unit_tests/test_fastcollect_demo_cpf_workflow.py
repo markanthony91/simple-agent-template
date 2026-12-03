@@ -121,7 +121,7 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
             assert demo_summary.CONDITIONS[2] in send("prefiro 2")
             assert demo_summary.CONDITIONS[2] in send("no boleto parcelado")
     else:
-        assert demo_summary.CONDITIONS[1] in send("quero pagar à vista no PIX")
+        assert demo_summary.CONDITIONS[1] in send("pagar a vista")
     offered = sessions.read(key)["fastcollect_demo_summary"]
     assert offered == {
         "status": "offered",
@@ -130,7 +130,11 @@ def test_demo_cpf_is_consumed_once_only_after_the_request(
     }
     events = list(
         graph.stream(
-            {"messages": [HumanMessage(content="podemos fechar")]},
+            {
+                "messages": [
+                    HumanMessage(content="sim" if choice == "pix" else "podemos fechar")
+                ]
+            },
             config,
             context=context,
             stream_mode=["messages", "values"],
