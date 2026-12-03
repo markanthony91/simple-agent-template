@@ -531,6 +531,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             pending,
             natural=payment_quote.fastcollect_web_demo(session),
             scope_id=session.get("portfolio_scope_id"),
+            context=runtime.context,
         ):
             if metadata.get("payment_agreement_created"):
                 text = "O acordo desta proposta já foi registrado."
@@ -578,7 +579,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return None
         user = messages[-1]
         text = payment_quote.reply_to_current_quote(
-            messages, user.id, pending, scope_id=2
+            messages, user.id, pending, scope_id=2, context=runtime.context
         )
         if not text:
             return None
@@ -1196,18 +1197,24 @@ class DirectReplyMiddleware(AgentMiddleware):
                 offer = payload["offer"]
                 quote_metadata["payment_quote_id"] = offer["offer_id"]
                 if not declines:
-                    reply, style = negotiation_presentation.compose(
-                        runtime,
-                        session,
-                        last_text,
-                        reply,
-                        stage="quote",
-                        previous=negotiation_presentation.previous_style(
-                            state.get("messages", [])
-                        ),
+                    custom = payment_quote.workflow_installment_preview(
+                        offer, payload["method"], runtime.context
                     )
-                    if style:
-                        quote_metadata["negotiation_style"] = style
+                    if custom is not None:
+                        reply = custom
+                    else:
+                        reply, style = negotiation_presentation.compose(
+                            runtime,
+                            session,
+                            last_text,
+                            reply,
+                            stage="quote",
+                            previous=negotiation_presentation.previous_style(
+                                state.get("messages", [])
+                            ),
+                        )
+                        if style:
+                            quote_metadata["negotiation_style"] = style
                 session = {**session, "offers": {offer["offer_id"]: offer}}
             elif payload.get("created"):
                 quote_metadata["payment_agreement_created"] = True

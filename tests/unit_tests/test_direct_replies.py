@@ -7,6 +7,8 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
+from simple_agent.prompt_loader import load_agent_prompt
+from simple_agent.services import payment_quote
 from simple_agent.tool_middleware import (
     DIRECT_REPLY_TOOLS,
     direct_reply,
@@ -216,4 +218,60 @@ def test_installment_summary_preserves_requested_blocks_and_exact_cents():
         "4ª parcela: R$ 1.174,68\n"
         "5ª parcela: R$ 1.174,68\n\n"
         "Total da negociação: R$ 5.873,42"
+    )
+
+
+@pytest.mark.parametrize(
+    "schedule,entry,total,expected",
+    [
+        (["50.00"] * 25, "0", "1250.00", "Boleto em 25x de R$ 50,00"),
+        (
+            ["60.00", "50.00", "50.00", "49.99"],
+            "60",
+            "209.99",
+            "Boleto com entrada de R$ 60,00 + 2x de R$ 50,00 + 1x de R$ 49,99",
+        ),
+    ],
+)
+def test_workflow_installment_quote_preserves_validated_amounts(
+    schedule, entry, total, expected
+):
+    workflow = (
+        "# Atendimento\n\n"
+        "```installment-quote\n**{{ installment_terms }} — total {{total_amount}}.**\n"
+        "\nQuer seguir?\n```\n\n# Após o aceite"
+    )
+    offer = payment_result()["offer"]
+    offer.update(
+        installment_schedule=schedule,
+        down_payment_amount=entry,
+        negotiated_amount=total,
+    )
+    assert (
+        payment_quote.workflow_installment_preview(
+            offer, "boleto", {"active_workflow": workflow}
+        )
+        == f"**{expected} — total {payment_quote.brl(total)}.**\n\nQuer seguir?"
+    )
+
+    prompt = load_agent_prompt(workflow=workflow)
+    assert "# Atendimento" in prompt and "# Após o aceite" in prompt
+    assert "{{total_amount}}" not in prompt
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        "Orientação sem bloco",
+        "```installment-quote\n{{installment_terms}}\n```",
+        "```installment-quote\n{{installment_terms}} {{total_amount}} {{unknown}}\n```",
+        "```installment-quote\n{{installment_terms}} {{total_amount}}\n```\n" * 2,
+    ],
+)
+def test_missing_or_invalid_workflow_quote_keeps_standard_preview(workflow):
+    assert (
+        payment_quote.workflow_installment_preview(
+            payment_result()["offer"], "boleto", {"active_workflow": workflow}
+        )
+        is None
     )

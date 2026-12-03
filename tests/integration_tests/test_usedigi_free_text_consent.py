@@ -50,6 +50,46 @@ def show_preview(turn):
     return quote
 
 
+@pytest.mark.parametrize("answer", ["Pode seguir", "Topo"])
+def test_workflow_installment_quote_allows_normal_consent(
+    isolated, monkeypatch, answer
+):
+    classify = Mock(return_value="ACEITE")
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    model, turn = conversation(
+        payment_runtime(isolated),
+        quote_request(
+            "parcel-preview",
+            payment_type="installment",
+            method="boleto",
+            installments=3,
+        ),
+        context={
+            "portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"},
+            "active_workflow": (
+                "```installment-quote\nSimulação: {{installment_terms}}. "
+                "Total de {{total_amount}}. Quer seguir?\n```"
+            ),
+        },
+    )
+    messages = turn("Quero parcelar em três vezes no boleto.")
+    quote = json.loads(messages[-2].content)
+    assert quote["simulated"] and not quote["created"]
+    assert messages[-1].content.startswith("Simulação: Boleto em ")
+    assert messages[-1].content.endswith(
+        f"Total de {payment_quote.brl(quote['offer']['negotiated_amount'])}. Quer seguir?"
+    )
+    assert "1ª parcela" not in messages[-1].content
+    assert_no_financial_action(KEY)
+    classify.assert_not_called()
+
+    result = json.loads(turn(answer)[-2].content)
+    assert result["created"] and result["payment"]["is_simulation"]
+    assert result["offer"]["offer_id"] == quote["offer"]["offer_id"]
+    assert model.calls == 1
+    assert classify.call_count == (1 if answer == "Topo" else 0)
+
+
 @pytest.mark.parametrize("answer", ["Topo", "Dá pra fechar"])
 def test_accepts_explicit_free_text_without_another_chat_model_turn(
     isolated, monkeypatch, answer

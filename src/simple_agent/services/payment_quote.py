@@ -2,9 +2,11 @@
 
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
+from itertools import groupby
 import re
 from typing import Any
 
+from simple_agent.prompt_loader import INSTALLMENT_QUOTE_BLOCK
 from simple_agent.services import negotiation_presentation
 
 
@@ -99,6 +101,40 @@ def preview(
     return summary(offer, method) + (
         "\n\nSimulação. Para fechar nestas condições, responda “Confirmo o acordo”."
     )
+
+
+def workflow_installment_preview(
+    offer: dict, method: str, context: dict | None
+) -> str | None:
+    workflow = context.get("active_workflow") if isinstance(context, dict) else None
+    if offer["payment_type"] != "installment" or not isinstance(workflow, str):
+        return None
+    blocks = INSTALLMENT_QUOTE_BLOCK.findall(workflow)
+    if len(blocks) != 1:
+        return None
+    template = blocks[0].strip()
+    placeholder = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
+    if set(placeholder.findall(template)) != {"installment_terms", "total_amount"}:
+        return None
+
+    amounts = [brl(amount) for amount in offer["installment_schedule"]]
+    method_label = "PIX" if method == "pix" else "Boleto"
+    terms = f"{method_label} em "
+    if Decimal(offer.get("down_payment_amount", "0")) > 0:
+        terms = f"{method_label} com entrada de {amounts[0]} + "
+        amounts = amounts[1:]
+    terms += " + ".join(
+        f"{sum(1 for _ in payments)}x de {amount}"
+        for amount, payments in groupby(amounts)
+    )
+    values = {
+        "installment_terms": terms,
+        "total_amount": brl(offer["negotiated_amount"]),
+    }
+    rendered = placeholder.sub(lambda match: values[match[1]], template)
+    if "{{" in rendered or "}}" in rendered:
+        return None
+    return rendered
 
 
 def reply_text(content) -> str:
@@ -463,7 +499,13 @@ def installment_limit_reply(limit) -> str | None:
 
 
 def reply_to_current_quote(
-    messages, message_id, pending, *, natural: bool = False, scope_id: int | None = None
+    messages,
+    message_id,
+    pending,
+    *,
+    natural: bool = False,
+    scope_id: int | None = None,
+    context: dict | None = None,
 ) -> str:
     """Return the user's text only when replying to the current displayed terms."""
     if not pending or not message_id:
@@ -482,11 +524,13 @@ def reply_to_current_quote(
     style = shown.additional_kwargs.get("negotiation_style")
     if natural and isinstance(style, str) and style in negotiation_presentation.STYLES:
         configured = negotiation_presentation.render(configured, style, stage="quote")
+    custom = workflow_installment_preview(offer, pending["method"], context)
     if (
         shown.additional_kwargs.get("payment_quote_id") == offer["offer_id"]
         and (
             shown.content == standard
             or ((natural or scope_id == 2) and shown.content == configured)
+            or (custom is not None and shown.content == custom)
         )
         and next((m.id for m in history if m.type == "human"), None) == source_id
     ):
@@ -503,10 +547,21 @@ def acceptance_evidence(pending: dict, message_id: str, text: str) -> dict:
 
 
 def confirmed_quote(
-    messages, message_id, pending, *, natural: bool = False, scope_id: int | None = None
+    messages,
+    message_id,
+    pending,
+    *,
+    natural: bool = False,
+    scope_id: int | None = None,
+    context: dict | None = None,
 ) -> bool:
     text = reply_to_current_quote(
-        messages, message_id, pending, natural=natural, scope_id=scope_id
+        messages,
+        message_id,
+        pending,
+        natural=natural,
+        scope_id=scope_id,
+        context=context,
     )
     return bool(
         text
