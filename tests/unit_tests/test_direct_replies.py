@@ -6,6 +6,7 @@ from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
+from pydantic import PrivateAttr
 
 from simple_agent.prompt_loader import load_agent_prompt
 from simple_agent.services import payment_quote
@@ -17,14 +18,34 @@ from simple_agent.tool_middleware import (
 
 
 class CountingModel(FakeMessagesListChatModel):
-    calls: int = 0
+    # Per-call tags use shallow model copies. Each copy shares the response cursor.
+    _call_state: dict[str, int] = PrivateAttr(default_factory=lambda: {"calls": 0})
+
+    @property
+    def calls(self) -> int:
+        return self._call_state["calls"]
 
     def bind_tools(self, *args, **kwargs):
         return self
 
     def _generate(self, *args, **kwargs):
-        self.calls += 1
-        return super()._generate(*args, **kwargs)
+        self.i = self._call_state.get("next_response", self.i)
+        self._call_state["calls"] += 1
+        result = super()._generate(*args, **kwargs)
+        self._call_state["next_response"] = self.i
+        return result
+
+
+def test_counting_model_tracks_calls_and_responses_across_model_copies():
+    model = CountingModel(
+        responses=[AIMessage(content="Primeira"), AIMessage(content="Segunda")]
+    )
+    first_copy = model.model_copy(update={"tags": ["nostream"]})
+    second_copy = model.model_copy(update={"tags": ["nostream"]})
+    assert first_copy.invoke("A").content == "Primeira"
+    assert second_copy.invoke("B").content == "Segunda"
+    assert model.invoke("C").content == "Primeira"
+    assert model.calls == 3
 
 
 def payment_result():

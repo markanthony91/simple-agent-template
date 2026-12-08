@@ -159,6 +159,21 @@ PAYMENT_EMAIL_REQUEST = re.compile(
     r"\b(?:(?:informe|informar|confirme|confirmar|qual|digite|passe|passar|forneca|fornecer|indique|enviar|receber)"
     r"\b[^.!?]{0,115}\be[- ]?mail\b|seu e[- ]?mail\s*,?\s*por favor)"
 )
+USEDIGI_PAYMENT_REPLY = "usedigi_payment_reply"
+CUSTOMER_EMAIL_REQUEST = re.compile(
+    r"\b(?:(?:seu|teu)\s+(?:endereco\s+(?:de\s+)?)?|"
+    r"(?:informe|informar|confirme|confirmar|qual|digite|passe|passar|forneca|"
+    r"fornecer|indique)\b[^.!?]{0,85})"
+    r"(?:e[- ]?mail|endereco eletronico)\b"
+)
+PROPOSAL_ACCEPTANCE_REQUEST = re.compile(
+    r"\b(?:(?:podemos|posso|pode|quer|deseja|gostaria de|vamos)\s+"
+    r"(?:fechar|aceitar|confirmar|formalizar|seguir|prosseguir)|(?:aceite|confirme|concorda))\b"
+    r"[^.!?]{0,70}\b(?:acordo|proposta|condic(?:ao|oes))\b"
+)
+NEGOTIATION_TERMS = re.compile(
+    r"\b(?:proposta|acordo|parcel\w*|boleto|pix|desconto|a vista)\b"
+)
 UNBOUND_IDENTITY_REPLY = (
     "Para consultar ou negociar uma dívida, é necessário iniciar pelo formulário "
     "da demonstração."
@@ -682,12 +697,13 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if scope[0] == 5:
             text = payment_quote.negotiation_revision(text)
         elif scope[0] == 2:
+            text = re.sub(r"^ah+(?:[,!]\s*|\s+)", "", _normalize(text).rstrip(" .!?"))
             text = re.sub(
                 r"^(?:(?:eu )?(?:(?:gostaria de|queria|quero|prefiro|posso|pode|poderia|consigo|da (?:para|pra)|tem como) )?"
                 r"(?:parcelar|pagar parcelado)|(?:pode|poderia) ser parcelad[oa])"
                 r"(?: (?:(?:a |a minha |minha )divida|o saldo))?(?=$| em\b)",
                 "quero parcelar",
-                _normalize(text).rstrip(" .!?"),
+                text,
             )
             if re.fullmatch(
                 r"aceita parcelamento|"
@@ -698,7 +714,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             ):
                 text = "quero parcelar"
             text = re.sub(
-                r"^(?:eu )?(?:gostaria de|queria|prefiro|posso|pode|poderia) (?=pagar em\b)",
+                r"^(?:eu )?(?:gostaria de|queria|quero|prefiro|posso|pode|poderia) (?=pagar em\b)",
                 "quero ",
                 text,
             )
@@ -1731,6 +1747,20 @@ def _opening_requests_identity(response: ModelResponse) -> bool:
     return False
 
 
+def _unvalidated_usedigi_reply(
+    text: str, session: dict, messages, report: dict | None = None
+) -> bool:
+    normalized = _normalize(text)
+    if CUSTOMER_EMAIL_REQUEST.search(normalized) and not session.get("agreements"):
+        return True
+    if PROPOSAL_ACCEPTANCE_REQUEST.search(normalized):
+        return True
+    return bool(
+        NEGOTIATION_TERMS.search(normalized)
+        and (report or audit_response(text, session, tool_messages=messages))["issues"]
+    )
+
+
 def _retry_premature_request(
     request: ModelRequest, response: ModelResponse
 ) -> ModelRequest | None:
@@ -1754,6 +1784,25 @@ def _retry_premature_request(
         if not _opening_requests_identity(response):
             return None
         instruction = FORM_GREETING_INSTRUCTION
+    elif USEDIGI_PAYMENT_REPLY in tags:
+        key = get_config()["configurable"]["thread_id"]
+        session = SessionStore().read(key)
+        if not any(
+            message.type == "ai"
+            and not message.tool_calls
+            and _unvalidated_usedigi_reply(
+                _plain_text(message.content), session, request.messages
+            )
+            for message in response.result
+        ):
+            return None
+        instruction = (
+            "\nResponda à intenção atual com os dados validados. Use a política lida "
+            "e a ferramenta de proposta para uma condição específica já escolhida. "
+            "Se a quantidade solicitada estiver fora do limite, explique o limite "
+            "confirmado e peça apenas uma escolha válida. Não assuma aceite. "
+            "O Runtime apresenta a proposta, pede o aceite e coleta o e-mail na etapa correta."
+        )
     elif any(
         message.type == "ai"
         and not message.tool_calls
@@ -1823,6 +1872,7 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
         return response
     tags = getattr(getattr(request, "model", None), "tags", None) or []
     form_greeting = FORM_GREETING in tags
+    usedigi_payment_reply = USEDIGI_PAYMENT_REPLY in tags
     if form_greeting and _opening_requests_identity(response):
         raise RuntimeError("opening_identity_request_repeated")
     closed = "nostream" in tags and payment_quote.NO_MORE_OFFERS.search(
@@ -1839,7 +1889,11 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
         with SessionStore().transaction(key) as current:
             payment_quote.clear_cash_negotiation(current)
     for message in response.result:
-        if message.type != "ai" or message.tool_calls:
+        if message.type != "ai":
+            continue
+        if message.tool_calls:
+            if usedigi_payment_reply:
+                message.content = ""
             continue
         if _awaiting_fastcollect_payment(session) and PAYMENT_EMAIL_REQUEST.search(
             _normalize(_plain_text(message.content))
@@ -1850,19 +1904,29 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
             _normalize(_plain_text(message.content)),
         ):
             message.content = "Qual condição de pagamento você quer avaliar?"
-        if not isinstance(message.content, str):
+        if isinstance(message.content, str):
+            if not form_greeting:
+                message.content = _sanitize_identity_request(
+                    message.content, session, latest_human_text
+                )
+            message.content = _with_demo_cpf_hint(message.content, session)
+            if closed:
+                message.content = payment_quote.without_sales_invitation(
+                    message.content
+                )
+                message.additional_kwargs["payment_negotiation_closed"] = True
+        elif not usedigi_payment_reply:
             continue
-        if not form_greeting:
-            message.content = _sanitize_identity_request(
-                message.content, session, latest_human_text
-            )
-        message.content = _with_demo_cpf_hint(message.content, session)
-        if closed:
-            message.content = payment_quote.without_sales_invitation(message.content)
-            message.additional_kwargs["payment_negotiation_closed"] = True
-        report = audit_response(
-            message.content, session, tool_messages=request.messages
-        )
+        text = _plain_text(message.content)
+        report = audit_response(text, session, tool_messages=request.messages)
+        if usedigi_payment_reply:
+            report.update(mode="pre_display", pre_display_protection=True)
+            if _unvalidated_usedigi_reply(text, session, request.messages, report):
+                message.content = (
+                    "Ainda preciso validar a condição de pagamento antes de "
+                    "apresentar uma proposta. Posso continuar com a simulação."
+                )
+                report["status"] = "blocked"
         message.additional_kwargs["response_audit"] = report
         logger.info(
             json.dumps(
@@ -2152,6 +2216,19 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 content + quote_rule
                 if isinstance(content, str)
                 else [*content, {"type": "text", "text": quote_rule}]
+            )
+        if (
+            context_scope
+            and context_scope[0] == 2
+            and session.get("identity_verified")
+            and not unbound
+        ):
+            # Only emit the checked reply after the model completes.
+            model = overrides.get("model", request.model)
+            overrides["model"] = model.model_copy(
+                update={
+                    "tags": [*(model.tags or []), "nostream", USEDIGI_PAYMENT_REPLY]
+                }
             )
         evidence = public_faq_reads(request.messages, session, tool_names)
         if evidence:

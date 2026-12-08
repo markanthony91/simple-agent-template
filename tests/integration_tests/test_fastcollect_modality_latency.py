@@ -681,10 +681,14 @@ def test_usedigi_offers_installments_again_after_new_policy_is_pinned(setup):
         ("7×", 7),
         ("oito pagamentos", 8),
         ("9 vzs", 9),
+        ("eu quero pagar em oito vezes", 8),
+        ("Ah, eu prefiro pagar em 4 parcelas.", 4),
+        ("Ahh eu quero pagar em 6 vezes", 6),
         ("gostaria de pagar em dez vezes", 10),
         ("10X no boleto", 10),
         ("11x", 11),
         ("eu queria parcelar em onze vezes", 11),
+        ("ahh, eu quero pagar em 13 vezes", 13),
     ],
 )
 def test_usedigi_explicit_installments_use_the_requested_count_or_policy_limit(
@@ -707,7 +711,7 @@ def test_usedigi_explicit_installments_use_the_requested_count_or_policy_limit(
     reply = turn(choice).content
     pending = SessionStore().read(key).get("pending_payment_quote")
     if count > 10:
-        assert "11 pagamentos ultrapassam" in reply
+        assert f"{count} pagamentos ultrapassam" in reply
         assert "em até 10 pagamentos" in reply
         assert pending is None
     else:
@@ -715,6 +719,26 @@ def test_usedigi_explicit_installments_use_the_requested_count_or_policy_limit(
         assert "O total da proposta é de R$ 1.250,00." in reply
     assert_no_financial_action(key)
     assert model.calls == 0
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Ahh, eu não quero pagar em 8 vezes",
+        "Ah, eu quero pagar em 8 ou 9 vezes",
+    ],
+)
+def test_usedigi_installment_prefix_keeps_unresolved_choices_open(setup, message):
+    key = "usedigi-unresolved-installment"
+    model = CountingModel(responses=[say("Qual condição você quer avaliar?")])
+    turn = setup(scope=2, policy=USEDIGI_TEN_PAYMENT_POLICY)(key, model, optimize=True)
+
+    turn("quero parcelar")
+
+    assert turn(message).content == "Qual condição você quer avaliar?"
+    assert model.calls == 1
+    assert not SessionStore().read(key).get("pending_payment_quote")
+    assert_no_financial_action(key)
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.22.41)
+# Agent Runtime — OKF simulator (0.22.42)
+
+## 0.22.42 — validação da proposta antes da resposta na UseDigi
+
+O escopo 2 reconhece pedidos de parcelas precedidos por expressões como
+“Ahh, eu quero” e consulta o limite da política da sessão. Quando o turno passa
+pelo modelo após a identificação, o Runtime valida a resposta antes de entregá-la
+ao chat para impedir cotação sem respaldo e pedido de e-mail antes do acordo.
+O aceite em texto livre continua vinculado à prévia registrada.
 
 ## 0.22.41 — pagamento somente à vista na UseDigi
 
