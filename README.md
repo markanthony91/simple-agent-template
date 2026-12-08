@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.42)
+# Agent Runtime — OKF simulator (0.22.43)
+
+## 0.22.43 — início do parcelamento conforme o Workflow da UseDigi
+
+No escopo 2, um pedido de parcelamento sem quantidade segue a etapa de
+oferta inicial do Workflow ativo. Uma consulta sobre o limite recebe a
+condição elegível, com a quantidade ainda em aberto. A política da sessão
+continua a validar a quantidade e o meio de pagamento de cada proposta.
 
 ## 0.22.42 — validação da proposta antes da resposta na UseDigi
 

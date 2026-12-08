@@ -694,9 +694,15 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         scope = portfolio_context(runtime)
         if not scope:
             return None
+        workflow = runtime.context.get("active_workflow") if scope[0] == 2 else None
+        workflow_controls_installments = isinstance(workflow, str) and bool(
+            workflow.strip()
+        )
+        installment_inquiry = False
         if scope[0] == 5:
             text = payment_quote.negotiation_revision(text)
         elif scope[0] == 2:
+            installment_inquiry = text.rstrip().endswith("?")
             text = re.sub(r"^ah+(?:[,!]\s*|\s+)", "", _normalize(text).rstrip(" .!?"))
             text = re.sub(
                 r"^(?:(?:eu )?(?:(?:gostaria de|queria|quero|prefiro|posso|pode|poderia|consigo|da (?:para|pra)|tem como) )?"
@@ -712,6 +718,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 r"qual (?:e |seria )?(?:o )?(?:limite|maximo) de (?:parcelas|pagamentos)",
                 text,
             ):
+                installment_inquiry = True
                 text = "quero parcelar"
             text = re.sub(
                 r"^(?:eu )?(?:gostaria de|queria|quero|prefiro|posso|pode|poderia) (?=pagar em\b)",
@@ -960,6 +967,13 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                     )
                     if explicit_method and explicit_method != saved.get("method"):
                         current.pop("pending_payment_quote", None)
+            if workflow_controls_installments and kind == "installment":
+                if not installment_inquiry:
+                    return None
+                return self._modality_message(
+                    modality_reply(options, ask_for_count=False),
+                    {"payment_modality": options},
+                )
             if switching_method:
                 if cash_method not in options["methods"]:
                     return self._modality_message(
@@ -1038,6 +1052,12 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         ):
             return None
         if request:
+            if (
+                workflow_controls_installments
+                and request.kind == "clarify"
+                and not date_pending
+            ):
+                return None
             if request.kind == "clear_date":
                 with sessions.transaction(key) as current:
                     if current.get("agreements") or not current.get(
@@ -2182,8 +2202,11 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     "comerciais. Use o Workflow, quando disponível, como orientação para "
                     "a conversa. Trate seus valores, prazos e quantidades como exemplos, "
                     "inclusive se estiverem escritos como um teto fixo. Preserve a "
-                    "quantidade escolhida pelo cliente se for elegível. Se ela não tiver "
-                    "sido informada, explique as opções validadas e pergunte a quantidade."
+                    "quantidade escolhida pelo cliente se for elegível. Quando a pessoa "
+                    "quiser parcelar sem informar a quantidade, siga a etapa de oferta "
+                    "inicial do Workflow para decidir se deve simular ou pedir a quantidade. "
+                    "Em uma consulta apenas sobre o limite, responda com a condição "
+                    "validada sem tratar a pergunta como uma escolha."
                 )
             elif context_scope and context_scope[0] == 5:
                 quote_rule += (
