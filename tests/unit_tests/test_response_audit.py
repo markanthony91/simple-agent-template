@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 
+import pytest
 from langchain_core.messages import ToolMessage
 
 from simple_agent.services.response_audit import audit_response
@@ -43,7 +44,8 @@ def test_balance_and_no_numeric_response_are_not_false_approvals():
     assert audit_response("Saldo R$ 5.873,42", data)["status"] == "review_required"
 
 
-def test_only_current_owned_simulation_matches():
+@pytest.mark.parametrize("pending", [False, True])
+def test_only_current_owned_simulation_matches(pending):
     data = session()
     offer = {
         "snapshot_id": "snapshot",
@@ -55,8 +57,14 @@ def test_only_current_owned_simulation_matches():
         "installment_schedule": ["1957.81", "1957.81", "1957.80"],
         "discount_percentage": "0",
     }
-    data["offers"]["offer"] = offer
     text = "R$ 1.957,81, R$ 1.957,81 e R$ 1.957,80, 0%."
+    if pending:
+        data["pending_payment_quote"] = {"offer": offer}
+        data["portfolio_scope_id"] = 5
+        assert audit_response(text, data)["status"] == "review_required"
+        data["portfolio_scope_id"] = 2
+    else:
+        data["offers"]["offer"] = offer
     assert audit_response(text, data)["status"] == "no_numeric_mismatch_detected"
     offer["snapshot_id"] = "other"
     assert audit_response(text, data)["status"] == "review_required"

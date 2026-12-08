@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextlib import nullcontext
 
 import pytest
 import yaml
@@ -538,17 +539,19 @@ def test_generated_refusal_is_safe_in_stream_and_final_message(
     "reply,unauthorized",
     [
         (
-            "Podemos fazer 8 parcelas de R$ 156,25. Podemos fechar o acordo?",
+            "Podemos fazer 8 parcelas de R$ 156,25.",
             "R$ 156,25",
         ),
+        ("Podemos fechar o acordo nessas condições?", "Podemos fechar o acordo"),
         (
             "Para formalizar o acordo, poderia informar seu endereço de e-mail?",
             "informar seu endereço de e-mail",
         ),
     ],
 )
-def test_usedigi_model_cannot_stream_unvalidated_negotiation_text(
-    isolated, monkeypatch, reply, unauthorized
+@pytest.mark.parametrize("blocked_drafts", [1, 2, 3])
+def test_usedigi_model_rephrases_unvalidated_negotiation_before_streaming(
+    isolated, monkeypatch, reply, unauthorized, blocked_drafts
 ):
     key = "usedigi-unguarded-negotiation"
     rt = prepared(isolated, key)
@@ -558,7 +561,11 @@ def test_usedigi_model_cannot_stream_unvalidated_negotiation_text(
             portfolio_tenant_id="usedigi",
             name_context={"provided": True, "source": "form"},
         )
-    model = StreamingModel(messages=iter([say(reply), say(reply)]))
+    recovery = "Entendo que um prazo maior ajudaria. Qual prazo funcionaria para você?"
+    responses = [say(reply) for _ in range(blocked_drafts)]
+    if blocked_drafts < 3:
+        responses.append(say(recovery))
+    model = StreamingModel(messages=iter(responses))
     monkeypatch.setattr(llm_fallback, "create_llm", lambda *args: model)
     graph = create_agent(
         model=model,
@@ -575,18 +582,24 @@ def test_usedigi_model_cannot_stream_unvalidated_negotiation_text(
     request = HumanMessage(content="Treze prestações caberiam no meu orçamento.")
     chunks = []
     snapshots = []
-    for mode, event in graph.stream(
-        {"messages": [request]},
-        rt.config,
-        context={"portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"}},
-        stream_mode=["messages", "values"],
-    ):
-        if mode == "messages":
-            message, _ = event
-            if message.type in {"ai", "AIMessageChunk"} and message.content:
-                chunks.append(message.content)
-        elif mode == "values":
-            snapshots.append(event["messages"])
+    expected_outcome = (
+        pytest.raises(RuntimeError, match="usedigi_reply_unvalidated")
+        if blocked_drafts == 3
+        else nullcontext()
+    )
+    with expected_outcome:
+        for mode, event in graph.stream(
+            {"messages": [request]},
+            rt.config,
+            context={"portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"}},
+            stream_mode=["messages", "values"],
+        ):
+            if mode == "messages":
+                message, _ = event
+                if message.type in {"ai", "AIMessageChunk"} and message.content:
+                    chunks.append(message.content)
+            elif mode == "values":
+                snapshots.append(event["messages"])
 
     assert unauthorized not in "".join(chunks)
     assert all(
@@ -595,8 +608,11 @@ def test_usedigi_model_cannot_stream_unvalidated_negotiation_text(
         for message in messages
         if message.type == "ai"
     )
-    assert snapshots[-1][-1].type == "ai"
-    assert snapshots[-1][-1].content.strip()
+    if blocked_drafts == 3:
+        assert not chunks
+        assert all(m.type != "ai" for messages in snapshots for m in messages)
+    else:
+        assert snapshots[-1][-1].content == recovery
     assert not SessionStore().read(key).get("pending_payment_quote")
     assert_no_financial_action(key)
 
@@ -618,6 +634,33 @@ def test_usedigi_can_share_an_email_address_for_customer_support(isolated):
     assert_no_financial_action(key)
 
 
+def test_usedigi_can_repeat_validated_pending_installment_amount(isolated):
+    key = "usedigi-repeat-pending-amount"
+    rt = prepared(isolated, key)
+    with SessionStore().transaction(key) as state:
+        state.update(portfolio_scope_id=2, portfolio_tenant_id="usedigi")
+    reply = "As duas primeiras parcelas da proposta ficam em R$ 1.957,81 cada."
+    model, turn = conversation(
+        rt,
+        quote_request(
+            "usedigi-preview",
+            payment_type="installment",
+            method="boleto",
+            installments=3,
+        ),
+        say(reply),
+        guard=True,
+        context={"portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"}},
+    )
+
+    preview = turn("Se possível, gostaria de ter uma ideia de três parcelas no boleto.")
+    offer = json.loads(preview[-2].content)["offer"]
+    assert offer["installment_schedule"][:2] == ["1957.81", "1957.81"]
+    assert turn("Qual é o valor das duas primeiras prestações?")[-1].content == reply
+    assert model.calls == 2
+    assert_no_financial_action(key)
+
+
 def test_usedigi_can_quote_without_displaying_unvalidated_tool_call_prose(isolated):
     key = "usedigi-prose-before-tool"
     rt = prepared(isolated, key)
@@ -630,8 +673,9 @@ def test_usedigi_can_quote_without_displaying_unvalidated_tool_call_prose(isolat
         installments=3,
     )
     response.content = "Para formalizar o acordo, poderia informar seu e-mail?"
-    _, turn = conversation(
+    model, turn = conversation(
         rt,
+        say("Para formalizar o acordo, poderia informar seu endereço de e-mail?"),
         response,
         guard=True,
         context={"portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"}},
@@ -645,4 +689,5 @@ def test_usedigi_can_quote_without_displaying_unvalidated_tool_call_prose(isolat
     assert all(
         "e-mail" not in message.content for message in messages if message.type == "ai"
     )
+    assert model.calls == 2
     assert_no_financial_action(key)

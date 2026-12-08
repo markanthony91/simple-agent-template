@@ -70,7 +70,12 @@ def audit_response(text: str, session: dict, *, tool_messages=()) -> dict:
                 if k in debt
             )
         now = datetime.now(timezone.utc)
-        for offer in session.get("offers", {}).values():
+        offers = list(session.get("offers", {}).values())
+        if session.get("portfolio_scope_id") == 2:
+            pending = (session.get("pending_payment_quote") or {}).get("offer")
+            if pending:
+                offers.append(pending)
+        for offer in offers:
             if offer.get("snapshot_id") != session.get(
                 "snapshot_id"
             ) or now >= datetime.fromisoformat(offer["expires_at"]):
