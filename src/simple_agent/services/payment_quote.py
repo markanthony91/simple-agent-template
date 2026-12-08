@@ -1,6 +1,6 @@
 """Bind a confirmation to the exact quote shown in the previous turn."""
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 from itertools import groupby
 import re
@@ -112,7 +112,7 @@ def preview(
 
 
 def workflow_installment_preview(
-    offer: dict, method: str, context: dict | None
+    offer: dict, method: str, context: dict | None, *, compact_rounding: bool = False
 ) -> str | None:
     workflow = context.get("active_workflow") if isinstance(context, dict) else None
     if offer["payment_type"] != "installment" or not isinstance(workflow, str):
@@ -121,15 +121,26 @@ def workflow_installment_preview(
     if template is None:
         return None
 
-    amounts = [brl(amount) for amount in offer["installment_schedule"]]
+    schedule = offer["installment_schedule"]
     method_label = "PIX" if method == "pix" else "Boleto"
     terms = f"{method_label} em "
     if Decimal(offer.get("down_payment_amount", "0")) > 0:
-        terms = f"{method_label} com entrada de {amounts[0]} + "
-        amounts = amounts[1:]
-    terms += " + ".join(
+        terms = f"{method_label} com entrada de {brl(schedule[0])} + "
+        schedule = schedule[1:]
+    installment_terms = None
+    if compact_rounding and len(schedule) > 1:
+        amounts = [Decimal(str(amount)) for amount in schedule]
+        cent = Decimal("0.01")
+        if max(amounts) - min(amounts) == cent:
+            average = (sum(amounts) / len(amounts)).quantize(
+                cent, rounding=ROUND_HALF_UP
+            )
+            installment_terms = (
+                f"{len(amounts)} parcelas de aproximadamente {brl(average)}"
+            )
+    terms += installment_terms or " + ".join(
         f"{sum(1 for _ in payments)}x de {amount}"
-        for amount, payments in groupby(amounts)
+        for amount, payments in groupby(map(brl, schedule))
     )
     return render_workflow_quote(template, terms, brl(offer["negotiated_amount"]))
 
@@ -590,13 +601,21 @@ def reply_to_current_quote(
     style = shown.additional_kwargs.get("negotiation_style")
     if natural and isinstance(style, str) and style in negotiation_presentation.STYLES:
         configured = negotiation_presentation.render(configured, style, stage="quote")
-    custom = workflow_installment_preview(offer, pending["method"], context)
+    custom = workflow_installment_preview(
+        offer, pending["method"], context, compact_rounding=scope_id == 2
+    )
     if (
         shown.additional_kwargs.get("payment_quote_id") == offer["offer_id"]
         and (
             shown.content == standard
             or ((natural or scope_id == 2) and shown.content == configured)
             or (custom is not None and shown.content == custom)
+            or (
+                scope_id == 2
+                and custom is not None
+                and shown.content
+                == workflow_installment_preview(offer, pending["method"], context)
+            )
         )
         and next((m.id for m in history if m.type == "human"), None) == source_id
     ):

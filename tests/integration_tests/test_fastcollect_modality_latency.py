@@ -613,19 +613,34 @@ def test_usedigi_uses_workflow_for_initial_installment_offer(setup, opening):
     key = "usedigi-initial-workflow-quote"
     turn = setup(
         scope=2,
+        amount="1250.00",
         policy=USEDIGI_POLICY,
-        active_workflow="Ao escolher parcelar, simule o maior prazo permitido pela política.",
+        active_workflow=(
+            "Ao escolher parcelar, simule o maior prazo permitido pela política.\n"
+            "```installment-quote\nO total da proposta é de {{total_amount}}.\n"
+            "{{installment_terms}}\nPodemos fechar o acordo nessas condições?\n```"
+        ),
     )(key, model, optimize=True)
 
     preview = turn(opening)
     offer = SessionStore().read(key)["pending_payment_quote"]["offer"]
     assert offer["installments"] == 3
+    assert preview.content.splitlines()[:2] == [
+        "O total da proposta é de R$ 1.250,00.",
+        "Boleto em 3 parcelas de aproximadamente R$ 416,67",
+    ]
     assert preview.additional_kwargs["payment_quote_id"] == offer["offer_id"]
     assert model.calls == 1
     assert_no_financial_action(key)
 
     assert "DUMMY-BOLETO-" in turn("sim").content
-    assert len(SessionStore().read(key)["agreements"]) == 1
+    agreements = SessionStore().read(key)["agreements"]
+    assert len(agreements) == 1
+    assert next(iter(agreements.values()))["installment_schedule"] == [
+        "416.67",
+        "416.67",
+        "416.66",
+    ]
 
 
 def test_usedigi_workflow_handles_confirmation_without_a_number_after_limit_inquiry(

@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.43)
+# Agent Runtime — OKF simulator (0.22.44)
+
+## 0.22.44 — prévia compacta para diferença de centavos na UseDigi
+
+Na prévia de parcelamento do escopo 2, quando as parcelas regulares
+diferem apenas em um centavo, o chat apresenta a quantidade e o valor
+médio aproximado. O total e o cronograma de pagamento conservam os valores
+exatos. Uma proposta exibida no formato anterior continua elegível para aceite.
 
 ## 0.22.43 — início do parcelamento conforme o Workflow da UseDigi
 

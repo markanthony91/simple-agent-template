@@ -4,7 +4,7 @@ import pytest
 
 from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from pydantic import PrivateAttr
 
@@ -278,6 +278,85 @@ def test_workflow_installment_quote_preserves_validated_amounts(
     prompt = load_agent_prompt(workflow=workflow)
     assert "# Atendimento" in prompt and "# Após o aceite" in prompt
     assert "{{total_amount}}" not in prompt
+
+
+@pytest.mark.parametrize(
+    "schedule,entry,total,expected",
+    [
+        (
+            ["416.67", "416.67", "416.66"],
+            "0",
+            "1250.00",
+            "Boleto em 3 parcelas de aproximadamente R$ 416,67",
+        ),
+        (
+            ["100.00", "416.67", "416.66"],
+            "100.00",
+            "933.33",
+            "Boleto com entrada de R$ 100,00 + 2 parcelas de aproximadamente R$ 416,67",
+        ),
+        (["50.00"] * 3, "0", "150.00", "Boleto em 3x de R$ 50,00"),
+        (["50.00", "49.98"], "0", "99.98", "Boleto em 1x de R$ 50,00 + 1x de R$ 49,98"),
+    ],
+)
+def test_compact_workflow_quote_only_combines_one_cent_difference(
+    schedule, entry, total, expected
+):
+    context = {
+        "active_workflow": "```installment-quote\n"
+        "{{total_amount}}\n{{installment_terms}}\nQuer seguir?\n```"
+    }
+    offer = {
+        "payment_type": "installment",
+        "installment_schedule": schedule,
+        "down_payment_amount": entry,
+        "negotiated_amount": total,
+    }
+
+    assert (
+        payment_quote.workflow_installment_preview(
+            offer, "boleto", context, compact_rounding=True
+        )
+        == f"{payment_quote.brl(total)}\n{expected}\nQuer seguir?"
+    )
+
+
+@pytest.mark.parametrize(
+    "compact_rounding,scope_id,expected",
+    [
+        (False, 2, "sim"),
+        (True, 2, "sim"),
+        (True, 5, ""),
+    ],
+)
+def test_acceptance_matches_compact_or_previously_displayed_workflow_quote(
+    compact_rounding, scope_id, expected
+):
+    context = {
+        "active_workflow": "```installment-quote\n"
+        "O total é {{total_amount}}.\n{{installment_terms}}\nQuer seguir?\n```"
+    }
+    offer = payment_result()["offer"]
+    offer["source_message_id"] = "request"
+    shown = payment_quote.workflow_installment_preview(
+        offer, "boleto", context, compact_rounding=compact_rounding
+    )
+    messages = [
+        HumanMessage(content="Quero parcelar", id="request"),
+        AIMessage(content=shown, additional_kwargs={"payment_quote_id": "OFF-1"}),
+        HumanMessage(content="sim", id="accept"),
+    ]
+
+    assert (
+        payment_quote.reply_to_current_quote(
+            messages,
+            "accept",
+            {"offer": offer, "method": "boleto"},
+            scope_id=scope_id,
+            context=context,
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
