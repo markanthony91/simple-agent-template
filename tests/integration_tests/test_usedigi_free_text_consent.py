@@ -94,7 +94,10 @@ def test_workflow_installment_quote_allows_normal_consent(
     assert classify.call_count == (1 if answer == "Topo" else 0)
 
 
-def test_workflow_cash_quote_allows_normal_consent(isolated):
+@pytest.mark.parametrize("answer", ["sim", "podemos fechar", "Bora concluir por mim"])
+def test_workflow_cash_quote_allows_normal_consent(isolated, monkeypatch, answer):
+    classify = Mock(return_value="ACEITE")
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
     model, turn = conversation(
         payment_runtime(isolated),
         quote_request("cash-preview"),
@@ -116,13 +119,51 @@ def test_workflow_cash_quote_allows_normal_consent(isolated):
     )
     assert_no_financial_action(KEY)
 
-    final = turn("sim")
+    final = turn(answer)
     result = json.loads(final[-2].content)
     assert (
         result["created"] and result["offer"]["offer_id"] == quote["offer"]["offer_id"]
     )
     assert "informe o e-mail" in final[-1].content
     assert model.calls == 1
+    assert classify.call_count == (1 if answer == "Bora concluir por mim" else 0)
+
+
+@pytest.mark.parametrize("answer", ["quero fechar", "sim"])
+def test_usedigi_recovers_cash_preview_after_unlinked_recap(isolated, answer):
+    model, turn = conversation(
+        payment_runtime(isolated),
+        quote_request("cash-preview"),
+        say("Como você optou pelo pagamento à vista, o valor total é de R$ 5.873,42."),
+        context={
+            "portfolio_context": {"scope_id": 2, "tenant_id": TENANT},
+            "active_workflow": (
+                "```cash-quote\nPara pagar à vista via {{payment_method}}, "
+                "o total fica em {{total_amount}}.\nPodemos fechar nessas condições?\n```"
+            ),
+        },
+    )
+    previous = show_preview(turn)
+    recap = turn("Qual era o valor confirmado?")[-1]
+    assert not recap.additional_kwargs.get("payment_quote_id")
+
+    refreshed = turn(answer)
+    preview = json.loads(refreshed[-2].content)
+    assert preview["simulated"] and not preview["created"]
+    assert preview["offer"]["offer_id"] != previous["offer"]["offer_id"]
+    assert (
+        preview["offer"]["negotiated_amount"] == previous["offer"]["negotiated_amount"]
+    )
+    assert_no_financial_action(KEY)
+
+    final = turn("podemos fechar")
+    result = json.loads(final[-2].content)
+    assert (
+        result["created"]
+        and result["offer"]["offer_id"] == preview["offer"]["offer_id"]
+    )
+    assert "informe o e-mail" in final[-1].content
+    assert model.calls == 2
 
 
 @pytest.mark.parametrize("answer", ["Topo", "Dá pra fechar"])
@@ -174,6 +215,8 @@ def test_usedigi_guard_keeps_valid_free_text_acceptance(isolated, monkeypatch):
         "Se der para parcelar, eu topo.",
         "Não vou fechar.",
         "Topo em 5 vezes.",
+        "Podemos fechar?",
+        "Podemos fechar, mas prefiro boleto.",
     ],
 )
 @pytest.mark.parametrize("scope", [2, 5])

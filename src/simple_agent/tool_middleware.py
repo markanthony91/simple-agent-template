@@ -504,6 +504,19 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             acceptance
             and (acceptance["subject"] or metadata.get("payment_quote_id") or refused)
         )
+        recover_cash_preview = (
+            not action
+            and not scope
+            and previous is not None
+            and previous.type == "ai"
+            and not previous.tool_calls
+            and "a vista" in _normalize(_plain_text(previous.content))
+            and payment_quote.natural_quote_acceptance(text, scope_id=2)
+        )
+        if recover_cash_preview:
+            scope = portfolio_context(runtime)
+            if not scope or scope[0] != 2:
+                return None
         if not action and (not scope or scope[0] not in (2, 5)):
             return None
         allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
@@ -511,6 +524,8 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             allowed is not None and "generate_payment_offer" not in allowed
         ) or "generate_payment_offer" not in registry.enabled_names():
             return None
+        if recover_cash_preview:
+            return self._refresh_cash_preview(runtime, _plain_text(previous.content))
         session = None
         if not action:
             session = self._record_free_text_acceptance(runtime, scope, messages)
@@ -607,16 +622,43 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                     )
                 ],
             }
+        return self._call_pending_payment(pending)
+
+    def _refresh_cash_preview(self, runtime, reply):
+        key = get_config()["configurable"]["thread_id"]
+        state = SessionStore().read(key)
+        pending = state.get("pending_payment_quote")
+        if (
+            not pending
+            or not payment_quote.free_text_consent_enabled(runtime, state)
+            or not state.get("identity_verified")
+            or state.get("unbound_session")
+            or state.get("agreements")
+        ):
+            return None
         offer = pending["offer"]
-        args = {
-            "payment_type": offer["payment_type"],
-            "method": pending["method"],
-            "policy_path": offer["policy_source"]["path"],
-            "installments": offer["installments"],
-            "down_payment_amount": offer.get("down_payment_amount", "0"),
-            "discount_percentage": pending.get("requested_discount"),
-        }
-        return self._call_payment(args)
+        if (
+            offer["payment_type"] != "cash"
+            or offer.get("snapshot_id") != state.get("snapshot_id")
+            or datetime.now(timezone.utc) >= datetime.fromisoformat(offer["expires_at"])
+            or payment_quote.brl(offer["negotiated_amount"]) not in reply
+        ):
+            return None
+        # Without a linked preview, this tool call can only quote again.
+        return self._call_pending_payment(pending)
+
+    def _call_pending_payment(self, pending):
+        offer = pending["offer"]
+        return self._call_payment(
+            {
+                "payment_type": offer["payment_type"],
+                "method": pending["method"],
+                "policy_path": offer["policy_source"]["path"],
+                "installments": offer["installments"],
+                "down_payment_amount": offer.get("down_payment_amount", "0"),
+                "discount_percentage": pending.get("requested_discount"),
+            }
+        )
 
     def _early_email_reply(self, runtime, messages, user_id):
         scope = portfolio_context(runtime)
