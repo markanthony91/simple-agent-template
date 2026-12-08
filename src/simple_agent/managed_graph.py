@@ -18,6 +18,7 @@ from simple_agent.tools.payment_tools import PAYMENT_TOOLS
 from simple_agent.llm import create_llm
 from simple_agent.llm_fallback import LLMFallbackMiddleware
 from simple_agent.runtime_settings import AgentProfile
+from simple_agent.services.session_store import portfolio_context
 from simple_agent.negotiation_continuation import NegotiationContinuationMiddleware
 
 
@@ -28,6 +29,16 @@ def runtime_prompt(request: ModelRequest) -> str:
     system_prompt = configured.get("system_prompt")
     agent_instructions = configured.get("agent_instructions")
     active_workflow = configured.get("active_workflow")
+    scope = portfolio_context(request.runtime)
+    commercial_precedence = (
+        "\n\nNa UseDigi, os exemplos de negociação do Workflow orientam apenas a "
+        "redação. Use a política canônica da sessão e os resultados das ferramentas "
+        "como fonte das condições comerciais. Ao responder sobre parcelamento, "
+        "informe apenas o limite efetivamente confirmado para a dívida. Se o limite "
+        "não estiver confirmado, informe a indisponibilidade da consulta."
+        if scope and scope[0] == 2
+        else ""
+    )
 
     return (
         load_agent_prompt(
@@ -40,6 +51,7 @@ def runtime_prompt(request: ModelRequest) -> str:
         + AgentProfile.model_validate(
             configured.get("agent_profile", {})
         ).instructions()
+        + commercial_precedence
     )
 
 

@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage
 
 from simple_agent.services import negotiation_presentation, payment_quote
 from simple_agent.services.session_store import SessionStore
+from simple_agent.tools import payment_tools
 from simple_agent.tools.payment_tools import generate_payment_offer
 from tests.support.payment_consent import reply_to_quote
 from tests.unit_tests.test_collection_identity_gates import call
@@ -251,3 +252,96 @@ def test_fastcollect_free_text_can_replay_only_the_same_agreement(isolated):
     session = SessionStore().read(KEY)
     assert len(session["agreements"]) == len(session["payments"]) == 1
     assert not session["deliveries"]
+
+
+@pytest.mark.parametrize(
+    "answer,addresses,provider_status",
+    [
+        ("sim", ["primeiro@example.test"], "accepted"),
+        ("Pode seguir", ["primeiro@example.test", "correto@example.test"], "accepted"),
+        ("sim", ["primeiro@example.test"], "failed"),
+        ("não", ["primeiro@example.test"], None),
+        ("Sim, mas não envie", ["primeiro@example.test"], None),
+    ],
+)
+def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
+    isolated, monkeypatch, answer, addresses, provider_status
+):
+    requests = []
+
+    def channel_request(path, payload=None, *, scope_id, **kwargs):
+        assert scope_id == 2
+        if path.endswith("/channels"):
+            return {
+                "scope_id": 2,
+                "scope_revision": 1,
+                "channels": [
+                    {
+                        "channel": "email",
+                        "enabled": True,
+                        "template_id": "synthetic-template",
+                        "template_revision": 1,
+                        "required": [
+                            "nome",
+                            "forma_pagamento",
+                            "valor",
+                            "codigo_pagamento",
+                        ],
+                    }
+                ],
+            }
+        assert path.endswith("/dispatch")
+        assert payload["to"] == addresses[-1]
+        assert payload["values"]["codigo_pagamento"].startswith("DUMMY-BOLETO-")
+        requests.append(payload)
+        return {"status": provider_status, "provider_id": "synthetic-provider"}
+
+    monkeypatch.setattr(payment_tools, "request_json", channel_request)
+    model, turn = conversation(
+        payment_runtime(isolated),
+        quote_request(
+            "usedigi-email-preview",
+            payment_type="installment",
+            method="boleto",
+            installments=3,
+        ),
+        say("Entendido."),
+        context={
+            "portfolio_context": {"scope_id": 2, "tenant_id": TENANT},
+            "active_workflow": (
+                "```installment-quote\n{{installment_terms}}. Podemos fechar?\n```"
+            ),
+        },
+    )
+    preview = turn("Quero parcelar em três vezes no boleto.")
+    quote_id = preview[-1].additional_kwargs["payment_quote_id"]
+    for address in addresses:
+        received = turn(address)[-1]
+        assert received.additional_kwargs["payment_quote_id"] == quote_id
+        assert received.content == payment_quote.QUOTE_EMAIL_CONFIRMATION
+        assert address not in received.content
+        assert_no_financial_action(KEY)
+        assert not requests
+
+    final = turn(answer)
+    if provider_status is None:
+        assert_no_financial_action(KEY)
+        assert not requests
+        return
+    assert model.calls == 1
+    outcome = json.loads(final[-2].content)
+    assert outcome["created"] and outcome["offer"]["offer_id"] == quote_id
+    assert "informe o e-mail" not in final[-1].content
+    assert all(address not in final[-1].content for address in addresses)
+    if provider_status == "accepted":
+        assert "enviada com sucesso" in final[-1].content
+    else:
+        assert "Não foi possível solicitar o envio" in final[-1].content
+    assert len(requests) == 1
+    session = SessionStore().read(KEY)
+    assert len(session["agreements"]) == len(session["deliveries"]) == 1
+    assert next(iter(session["deliveries"].values()))["status"] == provider_status
+    assert all(
+        address.encode() not in SessionStore().database.read_bytes()
+        for address in addresses
+    )

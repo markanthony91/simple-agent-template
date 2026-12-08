@@ -11,6 +11,13 @@ from simple_agent.services import negotiation_presentation
 from simple_agent.services.session_store import portfolio_context
 
 
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+QUOTE_EMAIL_CONFIRMATION = (
+    "Recebi seu e-mail. Você confirma a proposta apresentada e autoriza "
+    "o envio do resumo para esse endereço?"
+)
+
+
 def brl(value: Any) -> str:
     try:
         number = Decimal(str(value)).quantize(Decimal("0.01"))
@@ -528,6 +535,29 @@ def installment_limit_reply(limit) -> str | None:
     return f"{text} Se houver entrada, ela conta como um dos pagamentos."
 
 
+def standalone_email(text: str) -> str:
+    return text if 3 <= len(text) <= 254 and EMAIL_RE.fullmatch(text) else ""
+
+
+def _email_before_reminder(shown, supplied, offer_id: str) -> str:
+    if (
+        shown is not None
+        and shown.type == "ai"
+        and shown.content == QUOTE_EMAIL_CONFIRMATION
+        and shown.additional_kwargs.get("payment_quote_id") == offer_id
+        and supplied is not None
+        and supplied.type == "human"
+    ):
+        return standalone_email(reply_text(supplied.content))
+    return ""
+
+
+def early_quote_email(messages, offer_id: str) -> str:
+    history = iter(reversed(messages))
+    next((message for message in history if message.type == "human"), None)
+    return _email_before_reminder(next(history, None), next(history, None), offer_id)
+
+
 def reply_to_current_quote(
     messages,
     message_id,
@@ -546,6 +576,12 @@ def reply_to_current_quote(
     if latest is None or latest.id != message_id or shown is None or shown.type != "ai":
         return ""
     offer = pending["offer"]
+    while scope_id == 2 and shown.content == QUOTE_EMAIL_CONFIRMATION:
+        if not _email_before_reminder(shown, next(history, None), offer["offer_id"]):
+            return ""
+        shown = next(history, None)
+        if shown is None or shown.type != "ai":
+            return ""
     source_id = offer.get("source_message_id")
     if not source_id or source_id == message_id:
         return ""

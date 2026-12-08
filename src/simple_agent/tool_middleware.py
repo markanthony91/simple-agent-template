@@ -55,6 +55,7 @@ from simple_agent.services.identity_policy import (
 )
 from simple_agent.services.public_faq import FAQ_INSTRUCTION, public_faq_reads
 from simple_agent.services.response_audit import audit_response
+from simple_agent.tools.payment_tools import send_payment_instruction_for_session
 from langgraph.config import get_config
 from simple_agent.runtime_settings import LLMSettings
 from simple_agent.tool_timing import capture_timing, timed_phase, timing_summary
@@ -208,6 +209,18 @@ def _direct_failure(reason: str, invite: bool) -> str:
     return message
 
 
+def _payment_email_reply(sent: bool) -> str:
+    if not sent:
+        return (
+            "Não foi possível solicitar o envio por e-mail com segurança. "
+            "Confira o endereço e a configuração do canal."
+        )
+    return (
+        "Sua proposta foi enviada com sucesso, verifique a caixa de entrada e a "
+        "caixa de spam. Se precisar de qualquer coisa, é só me chamar!"
+    )
+
+
 def render_direct_reply(
     tool_name: str,
     content: Any,
@@ -215,6 +228,7 @@ def render_direct_reply(
     invite: bool = True,
     natural: bool = False,
     scope_id: int | None = None,
+    payment_delivery: dict | None = None,
 ) -> str | None:
     """Render backend-authorized results without another model call."""
     try:
@@ -224,15 +238,7 @@ def render_direct_reply(
     if not isinstance(payload, dict):
         return None
     if tool_name == "send_payment_instruction":
-        if not payload.get("sent"):
-            return (
-                "Não foi possível solicitar o envio por e-mail com segurança. "
-                "Confira o endereço e a configuração do canal."
-            )
-        return (
-            "Sua proposta foi enviada com sucesso, verifique a caixa de entrada e a "
-            "caixa de spam. Se precisar de qualquer coisa, é só me chamar!"
-        )
+        return _payment_email_reply(bool(payload.get("sent")))
     if tool_name != "generate_payment_offer":
         return None
     if not payload.get("created") and not payload.get("simulated"):
@@ -266,10 +272,17 @@ def render_direct_reply(
             offer, payload["method"], natural=natural, invite=invite, scope_id=scope_id
         )
     payment = payload["payment"]
-    return payment_quote.summary(offer, payment["method"]) + (
-        f"\n\nCódigo dummy: {payment['payment_code']}\n\n"
-        "Esta simulação não gera cobrança nem pagamento real.\n\n"
-        "Para concluir, informe o e-mail que receberá a proposta e as instruções simuladas."
+    return (
+        payment_quote.summary(offer, payment["method"])
+        + (
+            f"\n\nCódigo dummy: {payment['payment_code']}\n\n"
+            "Esta simulação não gera cobrança nem pagamento real.\n\n"
+        )
+        + (
+            _payment_email_reply(bool(payment_delivery.get("sent")))
+            if payment_delivery is not None
+            else "Para concluir, informe o e-mail que receberá a proposta e as instruções simuladas."
+        )
     )
 
 
@@ -346,6 +359,9 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         metadata = (
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
+        if metadata.get("payment_quote_id") and payment_quote.standalone_email(text):
+            if reminder := self._early_email_reply(runtime, messages, user.id):
+                return reminder
         normalized = _normalize(text).strip(" .!,")
         if metadata.get("cash_discount_refusal") and (
             payment_quote.resumes_refusal(normalized)
@@ -578,6 +594,35 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         }
         return self._call_payment(args)
 
+    def _early_email_reply(self, runtime, messages, user_id):
+        scope = portfolio_context(runtime)
+        if not scope or scope[0] != 2:
+            return None
+        key = get_config().get("configurable", {}).get("thread_id")
+        sessions = SessionStore()
+        if not key or not sessions.exists(key):
+            return None
+        state = sessions.read(key)
+        pending = state.get("pending_payment_quote")
+        if (
+            not pending
+            or not payment_quote.free_text_consent_enabled(runtime, state)
+            or not state.get("identity_verified")
+            or state.get("unbound_session")
+            or state.get("agreements")
+            or not _payment_email_enabled(runtime)
+            or datetime.now(timezone.utc)
+            >= datetime.fromisoformat(pending["offer"]["expires_at"])
+            or not payment_quote.reply_to_current_quote(
+                messages, user_id, pending, scope_id=2, context=runtime.context
+            )
+        ):
+            return None
+        return self._modality_message(
+            payment_quote.QUOTE_EMAIL_CONFIRMATION,
+            {"payment_quote_id": pending["offer"]["offer_id"]},
+        )
+
     def _record_free_text_acceptance(self, runtime, scope, messages):
         key = get_config()["configurable"]["thread_id"]
         sessions = SessionStore()
@@ -638,12 +683,20 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             text = payment_quote.negotiation_revision(text)
         elif scope[0] == 2:
             text = re.sub(
-                r"^(?:eu )?(?:(?:gostaria de|queria|quero|prefiro|posso|consigo|da para) )?"
+                r"^(?:eu )?(?:(?:gostaria de|queria|quero|prefiro|posso|consigo|da (?:para|pra)|tem como) )?"
                 r"(?:parcelar|pagar parcelado)"
                 r"(?: (?:(?:a |a minha |minha )divida|o saldo))?(?=$| em\b)",
                 "quero parcelar",
                 _normalize(text).rstrip(" .!?"),
             )
+            if re.fullmatch(
+                r"(?:pode|poderia) ser parcelad[oa]|aceita parcelamento|"
+                r"(?:em )?quantas (?:vezes|parcelas|prestacoes)"
+                r"(?: (?:eu )?(?:(?:posso|consigo) (?:parcelar|pagar)|(?:estao )?disponiveis))?|"
+                r"qual (?:e |seria )?(?:o )?(?:limite|maximo) de (?:parcelas|pagamentos)",
+                text,
+            ):
+                text = "quero parcelar"
             text = re.sub(
                 r"^(?:eu )?(?:gostaria de|queria|prefiro|posso) (?=pagar em\b)",
                 "quero ",
@@ -1160,6 +1213,44 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         return await asyncio.to_thread(self.before_model, state, runtime)
 
 
+def _payment_email_enabled(runtime) -> bool:
+    tool = "send_payment_instruction"
+    allowed = FilterEnabledToolsMiddleware._allowed_tools(runtime)
+    return tool in registry.enabled_names() and (allowed is None or tool in allowed)
+
+
+def _send_accepted_quote_email(runtime, key, session, payload, messages, human):
+    if (
+        not isinstance(payload, dict)
+        or not payload.get("created")
+        or session.get("portfolio_scope_id") != 2
+        or not payment_quote.free_text_consent_enabled(runtime, session)
+        or not human
+    ):
+        return None
+    agreement = payload["agreement"]
+    if (
+        agreement.get("authorization_basis") != "explicit_confirmation"
+        or agreement.get("authorization_message_id") != human.id
+    ):
+        return None
+    if not (email := payment_quote.early_quote_email(messages, agreement["offer_id"])):
+        return None
+    answer = payment_quote.reply_text(human.content)
+    if not (
+        payment_quote.acceptance(answer)
+        or payment_quote.natural_quote_acceptance(answer, scope_id=2)
+        or answer.rstrip(".!") == "topo"
+    ):
+        return None
+    if not _payment_email_enabled(runtime):
+        return {"sent": False}
+    with timed_phase("quote_email_dispatch"):
+        return send_payment_instruction_for_session(
+            key, payload["payment"]["payment_id"], email, email
+        )
+
+
 class DirectReplyMiddleware(AgentMiddleware):
     """Append a user-facing AI message after a return-direct transactional tool."""
 
@@ -1220,25 +1311,37 @@ class DirectReplyMiddleware(AgentMiddleware):
     def _tool_reply(self, tool_message, state, runtime):
         if getattr(tool_message, "name", None) not in DIRECT_REPLY_TOOLS:
             return None
-        human = next(
-            (m for m in reversed(state.get("messages", [])) if m.type == "human"), None
-        )
+        messages = state.get("messages", [])
+        human = next((m for m in reversed(messages) if m.type == "human"), None)
         last_text = payment_quote.reply_text(human.content) if human else ""
         declines = payment_quote.NO_MORE_OFFERS.search(_normalize(last_text))
         key = get_config().get("configurable", {}).get("thread_id")
         session = SessionStore().read(key)
+        payload = {}
+        if tool_message.name == "generate_payment_offer":
+            try:
+                payload = json.loads(tool_message.content)
+            except (TypeError, ValueError):
+                return None
+            if not isinstance(payload, dict):
+                return None
+        delivery = _send_accepted_quote_email(
+            runtime, key, session, payload, messages, human
+        )
         reply = render_direct_reply(
             tool_message.name,
-            tool_message.content,
+            payload
+            if tool_message.name == "generate_payment_offer"
+            else tool_message.content,
             invite=not declines,
             natural=payment_quote.fastcollect_web_demo(session),
             scope_id=session.get("portfolio_scope_id"),
+            payment_delivery=delivery,
         )
         if not reply:
             return None
         quote_metadata = {}
         if tool_message.name == "generate_payment_offer":
-            payload = json.loads(tool_message.content)
             if payload.get("simulated"):
                 offer = payload["offer"]
                 quote_metadata["payment_quote_id"] = offer["offer_id"]
