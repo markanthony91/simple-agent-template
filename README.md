@@ -1,4 +1,17 @@
-# Agent Runtime — OKF simulator (0.22.39)
+# Agent Runtime — OKF simulator (0.22.40)
+
+## 0.22.40 — parcelamento e e-mail antes do aceite na UseDigi
+
+No escopo 2, perguntas como “pode ser parcelado?” e “qual é o limite de
+parcelas?” usam a política canônica da sessão para responder com a quantidade
+elegível. Quando o turno precisar do modelo, o prompt esclarece a autoridade
+da política sobre condições comerciais e o uso editorial dos exemplos do Workflow.
+
+Se a pessoa informar somente o e-mail logo após receber a prévia, a Sophia
+pede o aceite da mesma proposta e a autorização de envio. Com a confirmação,
+o Runtime usa o endereço fornecido na conversa e o template da carteira.
+O endereço fica fora dos metadados e do estado operacional. O fluxo de envio
+reaproveita a validação de pagamento e a idempotência existentes.
 
 ## 0.22.39 — máximo de parcelas elegível na UseDigi
 

@@ -229,6 +229,7 @@ def test_runtime_appends_pinned_policy_without_replacing_prompts(
     SessionStore().create("prompt-test", fixture)
     with SessionStore().transaction("prompt-test") as session:
         session["portfolio_scope_id"] = scope
+        session["portfolio_tenant_id"] = "synthetic"
         session["name_context"] = {"provided": True, "source": "form"}
     request = ModelRequest(
         model=managed_graph.create_llm(),
@@ -239,6 +240,7 @@ def test_runtime_appends_pinned_policy_without_replacing_prompts(
                 "agent_instructions": "CUSTOM_AGENTS",
                 "active_workflow": "CUSTOM_WORKFLOW",
                 "agent_profile": {"name": "Sophia"},
+                "portfolio_context": {"scope_id": scope, "tenant_id": "synthetic"},
             }
         ),
         state={"messages": []},
@@ -265,6 +267,9 @@ def test_runtime_appends_pinned_policy_without_replacing_prompts(
         )
     )
     assert "{{credor}}" not in text
+    assert (
+        "os exemplos de negociação do Workflow orientam apenas a redação" in text
+    ) == (scope == 2)
     assert "{{nome_agente}}" not in text
     assert "Rogério Silva" not in text
     monkeypatch.setattr(tool_middleware, "get_config", lambda: {})

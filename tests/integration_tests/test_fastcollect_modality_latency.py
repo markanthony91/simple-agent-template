@@ -559,19 +559,21 @@ def test_usedigi_resolves_the_policy_before_simulation(
         "Posso parcelar?",
         "Eu prefiro pagar parcelado.",
         "Dá para parcelar o saldo?",
+        "pode ser parcelado?",
+        "Poderia ser parcelado?",
+        "Tem como parcelar?",
+        "Dá pra parcelar?",
+        "Aceita parcelamento?",
+        "Em quantas vezes posso parcelar?",
+        "Quantas parcelas estão disponíveis?",
+        "Qual é o limite de parcelas?",
     ],
 )
 def test_usedigi_generic_installment_request_uses_policy_over_workflow(setup, opening):
     model = CountingModel(
         responses=[
             use("okf_read", path=USEDIGI_POLICY_PATH),
-            use(
-                "generate_payment_offer",
-                policy_path=USEDIGI_POLICY_PATH,
-                payment_type="installment",
-                method="boleto",
-                installments=5,
-            ),
+            say("O máximo é de 5 parcelas."),
         ]
     )
     turn = setup(

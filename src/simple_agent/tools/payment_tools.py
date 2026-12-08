@@ -26,6 +26,7 @@ from simple_agent.services.offer_policy import (
     policy_document_scope,
 )
 from simple_agent.services.payment_quote import (
+    EMAIL_RE,
     confirmed_quote,
     demo_cash_discount_authorized,
     direct_demo_consent,
@@ -43,8 +44,6 @@ from simple_agent.services.session_store import (
     thread_id,
 )
 from simple_agent.tools.collection_tools import _create_agreement, _generate_offer
-
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 
 
 class _CompositeError(Exception):
