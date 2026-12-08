@@ -683,14 +683,14 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             text = payment_quote.negotiation_revision(text)
         elif scope[0] == 2:
             text = re.sub(
-                r"^(?:eu )?(?:(?:gostaria de|queria|quero|prefiro|posso|consigo|da (?:para|pra)|tem como) )?"
-                r"(?:parcelar|pagar parcelado)"
+                r"^(?:(?:eu )?(?:(?:gostaria de|queria|quero|prefiro|posso|pode|poderia|consigo|da (?:para|pra)|tem como) )?"
+                r"(?:parcelar|pagar parcelado)|(?:pode|poderia) ser parcelad[oa])"
                 r"(?: (?:(?:a |a minha |minha )divida|o saldo))?(?=$| em\b)",
                 "quero parcelar",
                 _normalize(text).rstrip(" .!?"),
             )
             if re.fullmatch(
-                r"(?:pode|poderia) ser parcelad[oa]|aceita parcelamento|"
+                r"aceita parcelamento|"
                 r"(?:em )?quantas (?:vezes|parcelas|prestacoes)"
                 r"(?: (?:eu )?(?:(?:posso|consigo) (?:parcelar|pagar)|(?:estao )?disponiveis))?|"
                 r"qual (?:e |seria )?(?:o )?(?:limite|maximo) de (?:parcelas|pagamentos)",
@@ -698,7 +698,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             ):
                 text = "quero parcelar"
             text = re.sub(
-                r"^(?:eu )?(?:gostaria de|queria|prefiro|posso) (?=pagar em\b)",
+                r"^(?:eu )?(?:gostaria de|queria|prefiro|posso|pode|poderia) (?=pagar em\b)",
                 "quero ",
                 text,
             )
@@ -857,6 +857,15 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             and not date_pending
         ):
             return None
+        usedigi_installments = (
+            payment_options(session, "installment")
+            if scope[0] == 2 and (choice or request)
+            else None
+        )
+        if usedigi_installments and usedigi_installments["payment_type"] == "cash":
+            return self._modality_message(
+                "O parcelamento está indisponível. Esta política prevê pagamento somente à vista."
+            )
         if (
             pending
             and not cash_discount
@@ -867,7 +876,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         ):
             return None
         if request and request.kind == "date":
-            if not payment_options(session, "installment"):
+            if not (
+                usedigi_installments
+                if scope[0] == 2
+                else payment_options(session, "installment")
+            ):
                 return None
             prior_terms = (
                 comparison
@@ -890,7 +903,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 if cash_discount or inquiry or switching_method or choice["cash"]
                 else "installment"
             )
-            options = payment_options(session, kind)
+            options = (
+                usedigi_installments
+                if scope[0] == 2 and kind == "installment"
+                else payment_options(session, kind)
+            )
             if not options:
                 if cash_discount or inquiry:
                     return self._modality_message(
@@ -978,7 +995,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 modality_reply(options), {"payment_modality": options}
             )
         if request and not previous_installment:
-            previous = payment_options(session, "installment")
+            previous = (
+                usedigi_installments
+                if scope[0] == 2
+                else payment_options(session, "installment")
+            )
             if not previous:
                 return None
             with sessions.transaction(key) as current:
