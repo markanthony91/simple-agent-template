@@ -7,6 +7,7 @@ from contextlib import nullcontext
 import pytest
 import yaml
 from langchain.agents import create_agent
+from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -567,11 +568,21 @@ def test_usedigi_model_rephrases_unvalidated_negotiation_before_streaming(
         responses.append(say(recovery))
     model = StreamingModel(messages=iter(responses))
     monkeypatch.setattr(llm_fallback, "create_llm", lambda *args: model)
+    requests = []
+
+    @wrap_model_call
+    def record_request(request, handler):
+        requests.append(request)
+        return handler(request)
+
+    operational_prompt = "Workflow de teste: peça o aceite ao apresentar uma condição."
     graph = create_agent(
         model=model,
         tools=[generate_payment_offer],
+        system_prompt=operational_prompt,
         middleware=[
             filter_enabled_tools,
+            record_request,
             llm_fallback.LLMFallbackMiddleware(),
             payment_confirmation,
             direct_reply,
@@ -613,6 +624,22 @@ def test_usedigi_model_rephrases_unvalidated_negotiation_before_streaming(
         assert all(m.type != "ai" for messages in snapshots for m in messages)
     else:
         assert snapshots[-1][-1].content == recovery
+    if blocked_drafts >= 2:
+        assert all(
+            operational_prompt in r.system_message.content and r.tools
+            for r in requests[:2]
+        )
+        final_request = requests[-1]
+        assert (
+            "Sua única tarefa é responder à última"
+            in final_request.system_message.content
+        )
+        assert operational_prompt not in final_request.system_message.content
+        assert final_request.tools == []
+        assert len(final_request.messages) == 1
+        assert json.loads(final_request.messages[0].content)["dialogo"] == [
+            {"papel": "human", "fala": request.content}
+        ]
     assert not SessionStore().read(key).get("pending_payment_quote")
     assert_no_financial_action(key)
 

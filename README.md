@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.45)
+# Agent Runtime — OKF simulator (0.22.46)
+
+## 0.22.46 — reformulação contextual na UseDigi
+
+A última tentativa de reformulação recebe o diálogo recente e uma instrução
+dedicada à dúvida atual. Ela não carrega instruções operacionais concorrentes
+de abertura, geração ou aceite da proposta.
 
 ## 0.22.45 — resposta da LLM após validação na UseDigi
 
