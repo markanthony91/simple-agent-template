@@ -375,3 +375,42 @@ def test_missing_or_invalid_workflow_quote_keeps_standard_preview(workflow):
         )
         is None
     )
+
+
+@pytest.mark.parametrize("method,label", [("pix", "PIX"), ("boleto", "Boleto")])
+def test_workflow_cash_quote_uses_validated_values_only_in_usedigi(method, label):
+    workflow = (
+        "Instruções da carteira.\n"
+        "```cash-quote\n{{payment_method}} por {{total_amount}}."
+        "\nSaldo de {{debt_amount}}. Desconto de {{discount_amount}} "
+        "({{discount_percentage}}%).\nPodemos fechar?\n```"
+    )
+    offer = {
+        "payment_type": "cash",
+        "negotiated_amount": "1125.00",
+        "debt_amount": "1250.00",
+        "discount_amount": "125.00",
+        "discount_percentage": "10",
+    }
+    context = {"active_workflow": workflow}
+    assert payment_quote.workflow_payment_preview(
+        offer, method, context, scope_id=2
+    ) == (
+        f"{label} por R$ 1.125,00.\nSaldo de R$ 1.250,00. "
+        "Desconto de R$ 125,00 (10%).\nPodemos fechar?"
+    )
+    assert (
+        payment_quote.workflow_payment_preview(offer, method, context, scope_id=5)
+        is None
+    )
+    assert (
+        payment_quote.workflow_payment_preview(
+            offer,
+            method,
+            {"active_workflow": workflow.replace("{{total_amount}}", "{{unknown}}")},
+            scope_id=2,
+        )
+        is None
+    )
+    assert "Instruções da carteira." in load_agent_prompt(workflow=workflow)
+    assert "cash-quote" not in load_agent_prompt(workflow=workflow)

@@ -94,6 +94,37 @@ def test_workflow_installment_quote_allows_normal_consent(
     assert classify.call_count == (1 if answer == "Topo" else 0)
 
 
+def test_workflow_cash_quote_allows_normal_consent(isolated):
+    model, turn = conversation(
+        payment_runtime(isolated),
+        quote_request("cash-preview"),
+        context={
+            "portfolio_context": {"scope_id": 2, "tenant_id": TENANT},
+            "active_workflow": (
+                "```cash-quote\nSua proposta à vista é de {{total_amount}}."
+                "\nPagamento via {{payment_method}}.\nPodemos fechar assim?\n```"
+            ),
+        },
+    )
+
+    messages = turn("Quero simular o pagamento à vista via Pix.")
+    quote = json.loads(messages[-2].content)
+    assert quote["simulated"] and not quote["created"]
+    total = payment_quote.brl(quote["offer"]["negotiated_amount"])
+    assert messages[-1].content == (
+        f"Sua proposta à vista é de {total}.\nPagamento via PIX.\nPodemos fechar assim?"
+    )
+    assert_no_financial_action(KEY)
+
+    final = turn("sim")
+    result = json.loads(final[-2].content)
+    assert (
+        result["created"] and result["offer"]["offer_id"] == quote["offer"]["offer_id"]
+    )
+    assert "informe o e-mail" in final[-1].content
+    assert model.calls == 1
+
+
 @pytest.mark.parametrize("answer", ["Topo", "Dá pra fechar"])
 @pytest.mark.parametrize("scope", [2, 5])
 def test_accepts_explicit_free_text_without_another_chat_model_turn(

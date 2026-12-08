@@ -9,6 +9,10 @@ INSTALLMENT_QUOTE_BLOCK = re.compile(
     r"^```installment-quote[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
     re.MULTILINE | re.DOTALL,
 )
+CASH_QUOTE_BLOCK = re.compile(
+    r"^```cash-quote[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def _read_text(path: Path) -> str:
@@ -35,7 +39,7 @@ def load_agent_prompt(
         if workflow is None
         else workflow.strip()
     )
-    active = INSTALLMENT_QUOTE_BLOCK.sub("", active).strip()
+    active = CASH_QUOTE_BLOCK.sub("", INSTALLMENT_QUOTE_BLOCK.sub("", active)).strip()
     if active:
         sections.append("# Active Workflow\n\n" + active)
     return "\n\n".join(sections)

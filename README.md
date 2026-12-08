@@ -1,4 +1,22 @@
-# Agent Runtime — OKF simulator (0.22.46)
+# Agent Runtime — OKF simulator (0.22.47)
+
+## 0.22.47 — prévia à vista configurada pelo Workflow da UseDigi
+
+Na Etapa 13 do Workflow do escopo 2, use um bloco como este para definir a
+apresentação da prévia à vista.
+
+````md
+```cash-quote
+Para pagar à vista via {{payment_method}}, o total fica em {{total_amount}}.
+Podemos fechar nessas condições?
+```
+````
+
+O Runtime preenche `payment_method` com PIX ou Boleto e `total_amount` com o
+total validado da oferta, formatado em reais. Os campos opcionais são
+`debt_amount`, `discount_amount` e `discount_percentage`. O percentual vem
+sem o símbolo `%`. Um bloco ausente ou inválido usa o formato padrão. A
+prévia configurada participa da mesma validação de aceite da oferta exibida.
 
 ## 0.22.46 — reformulação contextual na UseDigi
 

@@ -6,7 +6,7 @@ from itertools import groupby
 import re
 from typing import Any
 
-from simple_agent.prompt_loader import INSTALLMENT_QUOTE_BLOCK
+from simple_agent.prompt_loader import CASH_QUOTE_BLOCK, INSTALLMENT_QUOTE_BLOCK
 from simple_agent.services import negotiation_presentation
 from simple_agent.services.session_store import portfolio_context
 
@@ -148,27 +148,59 @@ def workflow_installment_preview(
 _QUOTE_PLACEHOLDER = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
 
 
-def workflow_quote_template(workflow: str | None) -> str | None:
+def workflow_quote_template(workflow: str | None, *, cash: bool = False) -> str | None:
     if not isinstance(workflow, str):
         return None
-    blocks = INSTALLMENT_QUOTE_BLOCK.findall(workflow)
+    block = CASH_QUOTE_BLOCK if cash else INSTALLMENT_QUOTE_BLOCK
+    blocks = block.findall(workflow)
     if len(blocks) != 1:
         return None
     template = blocks[0].strip()
-    if set(_QUOTE_PLACEHOLDER.findall(template)) != {
-        "installment_terms",
-        "total_amount",
-    }:
-        return None
-    return template
+    placeholders = set(_QUOTE_PLACEHOLDER.findall(template))
+    if cash:
+        required = {"payment_method", "total_amount"}
+        optional = {"debt_amount", "discount_amount", "discount_percentage"}
+    else:
+        required = {"installment_terms", "total_amount"}
+        optional = set()
+    return template if required <= placeholders <= required | optional else None
 
 
-def render_workflow_quote(template: str, terms: str, total: str) -> str | None:
-    values = {"installment_terms": terms, "total_amount": total}
+def _render_quote_fields(template: str, values: dict[str, str]) -> str | None:
     rendered = _QUOTE_PLACEHOLDER.sub(lambda match: values[match[1]], template)
     if "{{" in rendered or "}}" in rendered:
         return None
     return rendered
+
+
+def render_workflow_quote(template: str, terms: str, total: str) -> str | None:
+    return _render_quote_fields(
+        template, {"installment_terms": terms, "total_amount": total}
+    )
+
+
+def workflow_payment_preview(offer, method, context, *, scope_id) -> str | None:
+    if offer["payment_type"] != "cash":
+        return workflow_installment_preview(
+            offer, method, context, compact_rounding=scope_id == 2
+        )
+    if scope_id != 2 or not isinstance(context, dict):
+        return None
+    template = workflow_quote_template(context.get("active_workflow"), cash=True)
+    if template is None:
+        return None
+    return _render_quote_fields(
+        template,
+        {
+            "payment_method": "PIX" if method == "pix" else "Boleto",
+            "total_amount": brl(offer["negotiated_amount"]),
+            "debt_amount": brl(offer["debt_amount"]),
+            "discount_amount": brl(offer["discount_amount"]),
+            "discount_percentage": format(
+                Decimal(offer["discount_percentage"]).normalize(), "f"
+            ).replace(".", ","),
+        },
+    )
 
 
 def reply_text(content) -> str:
@@ -601,8 +633,8 @@ def reply_to_current_quote(
     style = shown.additional_kwargs.get("negotiation_style")
     if natural and isinstance(style, str) and style in negotiation_presentation.STYLES:
         configured = negotiation_presentation.render(configured, style, stage="quote")
-    custom = workflow_installment_preview(
-        offer, pending["method"], context, compact_rounding=scope_id == 2
+    custom = workflow_payment_preview(
+        offer, pending["method"], context, scope_id=scope_id
     )
     if (
         shown.additional_kwargs.get("payment_quote_id") == offer["offer_id"]
