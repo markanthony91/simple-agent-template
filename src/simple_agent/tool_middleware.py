@@ -1025,7 +1025,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             and request.counts[0] > limit
         ):
             return self._modality_message(
-                f"{request.counts[0]} pagamentos ultrapassam o limite da política. "
+                f"{request.counts[0]} pagamentos ultrapassam o limite para esta dívida. "
                 + modality_reply(options),
                 metadata,
             )

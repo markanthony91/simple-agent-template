@@ -3,6 +3,7 @@
 from simple_agent.services.customer_knowledge import customer_knowledge
 from simple_agent.services.offer_policy import (
     DownPaymentRequired,
+    InstallmentAmountBelowMinimum,
     debt_days_overdue,
     money,
     overdue_tier,
@@ -20,6 +21,15 @@ INSTALLMENT_DATE_REPLY = (
     "Para consultar os valores, escreva «só os valores». "
     "Para negociar com o vencimento padrão, escreva «aceito o vencimento padrão»."
 )
+
+
+def _validate_option(session, path, payment_type, count, method):
+    try:
+        validate_requested_payment_policy(session, path, payment_type, count, method)
+    except DownPaymentRequired as entry:
+        validate_requested_payment_policy(
+            session, path, payment_type, count, method, entry.minimum
+        )
 
 
 def payment_options(session, payment_type):
@@ -93,13 +103,12 @@ def payment_options(session, payment_type):
             scoped = {**session, "receipts": {path: receipt}}
             for method in methods:
                 try:
-                    validate_requested_payment_policy(
-                        scoped, path, payment_type, count, method
-                    )
-                except DownPaymentRequired as entry:
-                    validate_requested_payment_policy(
-                        scoped, path, payment_type, count, method, entry.minimum
-                    )
+                    _validate_option(scoped, path, payment_type, count, method)
+                except InstallmentAmountBelowMinimum as error:
+                    if scope != 2 or not 2 <= error.max_payments < count:
+                        return None
+                    count = error.max_payments
+                    _validate_option(scoped, path, payment_type, count, method)
             return {
                 "payment_type": payment_type,
                 "policy_path": path,

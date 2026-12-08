@@ -635,6 +635,50 @@ def test_usedigi_explicit_installments_use_the_requested_count_or_policy_limit(
 
 
 @pytest.mark.parametrize(
+    "amount,minimum,entry,eligible",
+    [
+        ("1250.00", "50.00", None, 25),
+        ("1249.99", "50.00", None, 24),
+        ("1250.00", "50.00", "100.00", 24),
+        ("250.01", "50.001", None, 4),
+        ("3000.00", "50.00", None, 50),
+    ],
+)
+def test_usedigi_shows_the_affordable_installment_limit(
+    setup, amount, minimum, entry, eligible
+):
+    policy = USEDIGI_TEN_PAYMENT_POLICY.replace(
+        "max_installments: 10", "max_installments: 50"
+    ).replace('min_installment_amount: "50.00"', f'min_installment_amount: "{minimum}"')
+    if entry:
+        policy = policy.replace(
+            'down_payment: {allowed: true, min_percentage: "10"}',
+            f'down_payment: {{allowed: true, min_amount: "{entry}"}}\n'
+            "  installment_tiers:\n"
+            "    - {min_days_overdue: 1, max_days_overdue: null, max_installments: 50}",
+        )
+    model = CountingModel(responses=[say("Chamada inesperada")])
+    key = "usedigi-affordable-installments"
+    turn = setup(scope=2, amount=amount, policy=policy)(key, model, optimize=True)
+
+    assert f"em até {eligible} pagamentos" in turn("eu gostaria de parcelar").content
+    invalid = eligible + 1
+    refusal = turn(f"{invalid}x").content
+    assert f"{invalid} pagamentos ultrapassam" in refusal
+    assert f"em até {eligible} pagamentos" in refusal
+    assert "pending_payment_quote" not in SessionStore().read(key)
+
+    reply = turn(f"{eligible}x").content
+    if entry:
+        assert "entrada mínima é de R$ 100,00" in reply
+    else:
+        quote = SessionStore().read(key)["pending_payment_quote"]
+        assert quote["offer"]["installments"] == eligible
+    assert model.calls == 0
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize(
     "choice,days,selection,first,second",
     [
         (

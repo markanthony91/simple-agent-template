@@ -70,6 +70,12 @@ class InstallmentLimitExceeded(ValueError):
         self.limit = {"max_payments": max_payments, "entry_required": entry_required}
 
 
+class InstallmentAmountBelowMinimum(ValueError):
+    def __init__(self, max_payments: int):
+        super().__init__("installment_amount_below_minimum")
+        self.max_payments = max_payments
+
+
 def require_canonical_policy(
     state: dict, source: str, content_hash: str, metadata: dict
 ) -> None:
@@ -426,9 +432,17 @@ def validate_and_price_policy(
     ):
         raise ValueError("negotiated_amount_below_minimum")
     if payment_type == "installment" and "min_installment_amount" in policy:
-        smallest = Decimal(int((total - entry) * 100) // (count - bool(entry))) / 100
-        if smallest < money(policy["min_installment_amount"]):
-            raise ValueError("installment_amount_below_minimum")
+        remaining_cents = int((total - entry) * 100)
+        smallest = Decimal(remaining_cents // (count - bool(entry))) / 100
+        minimum = money(policy["min_installment_amount"])
+        if smallest < minimum:
+            maximum = 0
+            if minimum <= total - entry:
+                minimum_cents = int(
+                    minimum.quantize(cent, rounding=ROUND_CEILING) * 100
+                )
+                maximum = remaining_cents // minimum_cents
+            raise InstallmentAmountBelowMinimum(maximum + bool(entry))
     evidence = {
         "path": canonical,
         "content_hash": receipt["hash"],
