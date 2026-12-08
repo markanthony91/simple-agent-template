@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.47)
+# Agent Runtime — OKF simulator (0.22.48)
+
+## 0.22.48 — continuidade do aceite à vista na UseDigi
+
+“Podemos fechar” pode confirmar a proposta vigente exibida no escopo 2.
+Quando uma resposta intermediária repetir a condição à vista sem o vínculo
+da prévia, uma confirmação retoma a cotação pelo backend. O acordo só é
+registrado após o aceite da nova prévia vinculada.
 
 ## 0.22.47 — prévia à vista configurada pelo Workflow da UseDigi
 
