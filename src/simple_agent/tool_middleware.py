@@ -636,6 +636,20 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return None
         if scope[0] == 5:
             text = payment_quote.negotiation_revision(text)
+        elif scope[0] == 2:
+            text = re.sub(
+                r"^(?:eu )?(?:(?:gostaria de|queria|quero|prefiro|posso|consigo|da para) )?"
+                r"(?:parcelar|pagar parcelado)"
+                r"(?: (?:(?:a |a minha |minha )divida|o saldo))?(?=$| em\b)",
+                "quero parcelar",
+                _normalize(text).rstrip(" .!?"),
+            )
+            text = re.sub(
+                r"^(?:eu )?(?:gostaria de|queria|prefiro|posso) (?=pagar em\b)",
+                "quero ",
+                text,
+            )
+            text = re.sub(r"\bonze(?=\s+(?:vezes|parcelas|pagamentos)\b)", "11", text)
         choice = re.fullmatch(
             r"(?:(?:(?:quero(?: pagar)?|vou pagar|prefiro|pagar|pagamento) )?"
             r"(?P<cash>[àa] vista)|(?:(?:quero pagar|vou pagar|prefiro|pagar|quero) )?"
@@ -1003,6 +1017,16 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return self._modality_message(
                 "O parcelamento começa em 2 pagamentos. "
                 "Você quer consultar o pagamento à vista ou simular em mais vezes?",
+                metadata,
+            )
+        if (
+            session.get("portfolio_scope_id") == 2
+            and request.kind == "choose"
+            and request.counts[0] > limit
+        ):
+            return self._modality_message(
+                f"{request.counts[0]} pagamentos ultrapassam o limite da política. "
+                + modality_reply(options),
                 metadata,
             )
         if request.method and request.method not in methods:
@@ -1963,7 +1987,17 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 "registrou a preferência. Se quiser "
                 "parar, acolha e encerre. Se recusar uma opção mas pedir outra, atenda ao novo pedido."
             )
-            if context_scope and context_scope[0] == 5:
+            if context_scope and context_scope[0] == 2:
+                quote_rule += (
+                    " No escopo UseDigi, a política canônica vigente e os termos "
+                    "elegíveis confirmados pelo backend determinam os limites e condições "
+                    "comerciais. Use o Workflow, quando disponível, como orientação para "
+                    "a conversa. Trate seus valores, prazos e quantidades como exemplos, "
+                    "inclusive se estiverem escritos como um teto fixo. Preserve a "
+                    "quantidade escolhida pelo cliente se for elegível. Se ela não tiver "
+                    "sido informada, explique as opções validadas e pergunte a quantidade."
+                )
+            elif context_scope and context_scope[0] == 5:
                 quote_rule += (
                     " Ao explicar o limite de parcelamento da política, conte a entrada como "
                     "o primeiro pagamento do total. Aguarde a ferramenta antes de anunciar "

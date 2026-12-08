@@ -68,6 +68,11 @@ payment:
 ---
 # Política sintética de consignado
 """
+USEDIGI_TEN_PAYMENT_POLICY = USEDIGI_POLICY.replace(
+    "  max_installments: 3",
+    '  max_installments: 10\n  min_installment_amount: "50.00"\n'
+    '  down_payment: {allowed: true, min_percentage: "10"}',
+)
 MULTI_METHOD_POLICY = POLICY.replace(
     "installment: [boleto]", "installment: [pix, boleto]"
 )
@@ -121,6 +126,7 @@ def setup(isolated, monkeypatch):
         allowed_tools=None,
         tenant="synthetic",
         conversation_pilot=False,
+        active_workflow=None,
     ):
         snapshot = f"portfolio-{scope}-{release}"
         branch = USEDIGI_BRANCH if scope == 2 else BRANCH
@@ -185,6 +191,11 @@ def setup(isolated, monkeypatch):
                             else {}
                         ),
                         "fastcollect_conversation_pilot": conversation_pilot,
+                        **(
+                            {"active_workflow": active_workflow}
+                            if active_workflow
+                            else {}
+                        ),
                     },
                 )["messages"][-1]
 
@@ -538,6 +549,89 @@ def test_usedigi_resolves_the_policy_before_simulation(
         0,
     ]
     assert candidate.calls == 0
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "eu gostaria de parcelar",
+        "queria parcelar a minha dívida",
+        "Posso parcelar?",
+        "Eu prefiro pagar parcelado.",
+        "Dá para parcelar o saldo?",
+    ],
+)
+def test_usedigi_generic_installment_request_uses_policy_over_workflow(setup, opening):
+    model = CountingModel(
+        responses=[
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            use(
+                "generate_payment_offer",
+                policy_path=USEDIGI_POLICY_PATH,
+                payment_type="installment",
+                method="boleto",
+                installments=5,
+            ),
+        ]
+    )
+    turn = setup(
+        scope=2,
+        days=90,
+        amount="1250.00",
+        policy=USEDIGI_TEN_PAYMENT_POLICY,
+        active_workflow="O teto deste workflow é de 5 parcelas.",
+    )("usedigi-policy-first", model, optimize=True)
+
+    assert "via boleto, em até 10 pagamentos" in turn(opening).content
+    assert "pending_payment_quote" not in SessionStore().read("usedigi-policy-first")
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize(
+    "choice,count",
+    [
+        ("pode ser em duas vezes", 2),
+        ("3x", 3),
+        ("quatro parcelas", 4),
+        ("eu gostaria de parcelar em cinco vezes", 5),
+        ("seis veis", 6),
+        ("7×", 7),
+        ("oito pagamentos", 8),
+        ("9 vzs", 9),
+        ("gostaria de pagar em dez vezes", 10),
+        ("10X no boleto", 10),
+        ("11x", 11),
+        ("eu queria parcelar em onze vezes", 11),
+    ],
+)
+def test_usedigi_explicit_installments_use_the_requested_count_or_policy_limit(
+    setup, choice, count
+):
+    model = CountingModel(responses=[say("Chamada inesperada")])
+    key = "usedigi-policy-choice"
+    turn = setup(
+        scope=2,
+        days=90,
+        amount="1250.00",
+        policy=USEDIGI_TEN_PAYMENT_POLICY,
+        active_workflow=(
+            "O teto deste workflow é de 5 parcelas.\n"
+            "```installment-quote\nO total da proposta é de {{total_amount}}.\n"
+            "{{installment_terms}}\nPodemos fechar o acordo nessas condições?\n```"
+        ),
+    )(key, model, optimize=True)
+    turn("quero parcelar")
+    reply = turn(choice).content
+    pending = SessionStore().read(key).get("pending_payment_quote")
+    if count > 10:
+        assert "11 pagamentos ultrapassam" in reply
+        assert "em até 10 pagamentos" in reply
+        assert pending is None
+    else:
+        assert pending["offer"]["installments"] == count
+        assert "O total da proposta é de R$ 1.250,00." in reply
+    assert_no_financial_action(key)
+    assert model.calls == 0
 
 
 @pytest.mark.parametrize(

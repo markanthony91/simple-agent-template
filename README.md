@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.37)
+# Agent Runtime — OKF simulator (0.22.38)
+
+## 0.22.38 — parcelamento pela política da UseDigi
+
+No escopo 2, pedidos como “eu gostaria de parcelar” seguem a política canônica
+da sessão. A resposta informa o máximo elegível e pede a quantidade. Pedidos
+explícitos mantêm a quantidade escolhida quando autorizada. Os valores e limites
+do Workflow servem de exemplo para a conversa.
 
 ## 0.22.37 — conversa sobre limite e correção de e-mail na FastCollect
 
