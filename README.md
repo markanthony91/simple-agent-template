@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.22.44)
+# Agent Runtime — OKF simulator (0.22.45)
+
+## 0.22.45 — resposta da LLM após validação na UseDigi
+
+O escopo 2 pode consultar os valores da prévia vigente antes do aceite.
+Quando um rascunho falha na validação, a LLM pode corrigir a resposta usando as
+tools. Se for necessário, a última tentativa pede uma resposta contextual sem
+tools. Uma resposta ainda inválida é rejeitada pelo Runtime. O aceite continua
+vinculado à proposta e o envio ao acordo registrado.
 
 ## 0.22.44 — prévia compacta para diferença de centavos na UseDigi
 

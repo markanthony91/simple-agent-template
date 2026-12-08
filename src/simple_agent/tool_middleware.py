@@ -1785,9 +1785,11 @@ def _unvalidated_usedigi_reply(
 
 
 def _retry_premature_request(
-    request: ModelRequest, response: ModelResponse
+    request: ModelRequest, response: ModelResponse, *, wording_only: bool = False
 ) -> ModelRequest | None:
     tags = getattr(request.model, "tags", None) or []
+    if wording_only and USEDIGI_PAYMENT_REPLY not in tags:
+        return None
     if FASTCOLLECT_DEMO_CPF_MODE in tags:
         key = get_config().get("configurable", {}).get("thread_id")
         if (
@@ -1819,13 +1821,22 @@ def _retry_premature_request(
             for message in response.result
         ):
             return None
-        instruction = (
-            "\nResponda à intenção atual com os dados validados. Use a política lida "
-            "e a ferramenta de proposta para uma condição específica já escolhida. "
-            "Se a quantidade solicitada estiver fora do limite, explique o limite "
-            "confirmado e peça apenas uma escolha válida. Não assuma aceite. "
-            "O Runtime apresenta a proposta, pede o aceite e coleta o e-mail na etapa correta."
-        )
+        if wording_only:
+            instruction = (
+                "\nResponda diretamente à última fala em português natural, com o contexto "
+                "da conversa. Se faltar um dado confirmado, peça somente o esclarecimento "
+                "mais útil. Neste turno, não cite valores, percentuais ou quantidades, "
+                "não faça oferta, não peça aceite nem e-mail e não anuncie conclusão ou envio."
+            )
+        else:
+            instruction = (
+                "\nResponda à intenção atual com os dados validados. Se a pessoa pergunta "
+                "sobre a proposta já exibida, esclareça a dúvida e mantenha seus termos. "
+                "Use a política lida e a ferramenta de proposta se houver uma nova condição "
+                "específica já escolhida. Se o prazo solicitado estiver fora do limite, "
+                "explique a restrição aplicável sem trocar a escolha silenciosamente. "
+                "O Runtime apresenta a proposta, pede o aceite e coleta o e-mail na etapa correta."
+            )
     elif any(
         message.type == "ai"
         and not message.tool_calls
@@ -1846,13 +1857,14 @@ def _retry_premature_request(
     message = request.system_message or SystemMessage(content="")
     content = message.content
     return request.override(
+        **({"tools": [], "tool_choice": None} if wording_only else {}),
         system_message=message.model_copy(
             update={
                 "content": content + instruction
                 if isinstance(content, str)
                 else [*content, {"type": "text", "text": instruction}]
             }
-        )
+        ),
     )
 
 
@@ -1945,10 +1957,6 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
         if usedigi_payment_reply:
             report.update(mode="pre_display", pre_display_protection=True)
             if _unvalidated_usedigi_reply(text, session, request.messages, report):
-                message.content = (
-                    "Ainda preciso validar a condição de pagamento antes de "
-                    "apresentar uma proposta. Posso continuar com a simulação."
-                )
                 report["status"] = "blocked"
         message.additional_kwargs["response_audit"] = report
         logger.info(
@@ -1962,6 +1970,8 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
                 }
             )
         )
+        if report["status"] == "blocked":
+            raise RuntimeError("usedigi_reply_unvalidated")
     return response
 
 
@@ -2014,6 +2024,19 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             if not match:
                 raise RuntimeError("provider_response_incomplete")
             message.response_metadata["finish_reason"] = match.group(1)
+        return response
+
+    @classmethod
+    def _completed_wording(cls, response: ModelResponse) -> ModelResponse:
+        cls._completed(response)
+        if not response.result or any(
+            message.type != "ai"
+            or message.tool_calls
+            or message.invalid_tool_calls
+            or not _plain_text(message.content).strip()
+            for message in response.result
+        ):
+            raise RuntimeError("usedigi_reply_unvalidated")
         return response
 
     @staticmethod
@@ -2296,6 +2319,10 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             response = self._completed(handler(observed))
             if retry := _retry_premature_request(observed, response):
                 response = self._completed(handler(retry))
+                if wording := _retry_premature_request(
+                    observed, response, wording_only=True
+                ):
+                    response = self._completed_wording(handler(wording))
             phases["model_provider"] = (perf_counter() - phase) * 1000
             phase = perf_counter()
             response = _audit_final(observed, response)
@@ -2333,6 +2360,10 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 _retry_premature_request, observed, response
             ):
                 response = self._completed(await handler(retry))
+                if wording := await asyncio.to_thread(
+                    _retry_premature_request, observed, response, wording_only=True
+                ):
+                    response = self._completed_wording(await handler(wording))
             phases["model_provider"] = (perf_counter() - phase) * 1000
             phase = perf_counter()
             response = await asyncio.to_thread(_audit_final, observed, response)
