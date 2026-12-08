@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.40)
+# Agent Runtime — OKF simulator (0.22.41)
+
+## 0.22.41 — pagamento somente à vista na UseDigi
+
+No escopo 2, o Runtime informa a indisponibilidade do parcelamento quando a
+política canônica vigente da sessão autoriza somente o pagamento à vista. Uma
+nova sessão passa a oferecer parcelamento quando a política publicada o
+restabelece.
 
 ## 0.22.40 — parcelamento e e-mail antes do aceite na UseDigi
 

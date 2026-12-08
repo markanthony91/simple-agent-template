@@ -73,6 +73,9 @@ USEDIGI_TEN_PAYMENT_POLICY = USEDIGI_POLICY.replace(
     '  max_installments: 10\n  min_installment_amount: "50.00"\n'
     '  down_payment: {allowed: true, min_percentage: "10"}',
 )
+USEDIGI_CASH_ONLY_POLICY = USEDIGI_POLICY.replace(
+    "payment_types: [cash, installment]", "payment_types: [cash]"
+).replace("max_installments: 3", "max_installments: 1")
 MULTI_METHOD_POLICY = POLICY.replace(
     "installment: [boleto]", "installment: [pix, boleto]"
 )
@@ -586,6 +589,84 @@ def test_usedigi_generic_installment_request_uses_policy_over_workflow(setup, op
 
     assert "via boleto, em até 10 pagamentos" in turn(opening).content
     assert "pending_payment_quote" not in SessionStore().read("usedigi-policy-first")
+    assert model.calls == 0
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Pode parcelar?",
+        "Pode ser parcelado?",
+        "Quero pagar em 2x",
+        "Pode pagar em 2x?",
+        "Pode ser parcelado em 2x?",
+        "2x",
+    ],
+)
+def test_usedigi_uses_cash_only_policy_over_installment_workflow(setup, message):
+    key = "usedigi-cash-only"
+    model = CountingModel(responses=[say("Chamou o modelo indevidamente")])
+    turn = setup(
+        scope=2,
+        policy=USEDIGI_CASH_ONLY_POLICY,
+        active_workflow="O parcelamento vai até 5 vezes.",
+    )(key, model, optimize=True)
+
+    assert "pagamento somente à vista" in turn(message).content
+    assert model.calls == 0
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        USEDIGI_CASH_ONLY_POLICY.replace("status: published", "status: draft"),
+        USEDIGI_CASH_ONLY_POLICY.replace("  max_installments: 1\n", ""),
+    ],
+)
+def test_usedigi_cash_only_answer_requires_valid_policy(setup, policy):
+    model = CountingModel(responses=[say("Consulta da política")])
+    key = "usedigi-invalid-cash-only"
+    turn = setup(scope=2, policy=policy)(key, model, optimize=True)
+
+    assert turn("Pode parcelar?").content == "Consulta da política"
+    assert model.calls == 1
+    assert_no_financial_action(key)
+
+
+def test_usedigi_cash_only_policy_rejects_installment_tool_with_retained_method(setup):
+    model = CountingModel(
+        responses=[
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            use(
+                "generate_payment_offer",
+                payment_type="installment",
+                method="boleto",
+                installments=2,
+                policy_path=USEDIGI_POLICY_PATH,
+            ),
+        ]
+    )
+    key = "usedigi-cash-only-tool"
+    turn = setup(scope=2, policy=USEDIGI_CASH_ONLY_POLICY)(key, model, optimize=False)
+
+    assert (
+        "a condição solicitada ultrapassa" in turn("Quero pagar em 2x").content.lower()
+    )
+    assert_no_financial_action(key)
+
+
+def test_usedigi_offers_installments_again_after_new_policy_is_pinned(setup):
+    model = CountingModel(responses=[say("Chamou o modelo indevidamente")])
+    old_turn = setup(scope=2, policy=USEDIGI_CASH_ONLY_POLICY, release="cash-only")(
+        "usedigi-before-restore", model, optimize=True
+    )
+    new_turn = setup(
+        scope=2, policy=USEDIGI_TEN_PAYMENT_POLICY, release="installments-restored"
+    )("usedigi-after-restore", model, optimize=True)
+
+    assert "pagamento somente à vista" in old_turn("Pode parcelar?").content
+    assert "em até 10 pagamentos" in new_turn("Pode parcelar?").content
     assert model.calls == 0
 
 

@@ -33,6 +33,7 @@ def _validate_option(session, path, payment_type, count, method):
 
 
 def payment_options(session, payment_type):
+    """Resolve a modality, falling back to validated cash if UseDigi forbids installments."""
     from simple_agent.tools.okf_tools import scoped_service
 
     snapshot = session.get("snapshot_id")
@@ -77,7 +78,15 @@ def payment_options(session, payment_type):
             path, digest, meta = candidates[0]
             if meta.get("policy_role") != "canonical":
                 return None
-            policy = terms_for_payment_type(meta["negotiation"], payment_type)
+            negotiation = meta["negotiation"]
+            if (
+                scope == 2
+                and payment_type == "installment"
+                and isinstance(negotiation, dict)
+                and negotiation.get("payment_types") == ["cash"]
+            ):
+                payment_type = "cash"
+            policy = terms_for_payment_type(negotiation, payment_type)
             methods = meta["payment"]["methods_by_payment_type"][payment_type]
             if (
                 not isinstance(methods, list)
