@@ -557,10 +557,7 @@ def test_usedigi_resolves_the_policy_before_simulation(
 @pytest.mark.parametrize(
     "opening",
     [
-        "eu gostaria de parcelar",
-        "queria parcelar a minha dívida",
         "Posso parcelar?",
-        "Eu prefiro pagar parcelado.",
         "Dá para parcelar o saldo?",
         "pode ser parcelado?",
         "Poderia ser parcelado?",
@@ -587,9 +584,69 @@ def test_usedigi_generic_installment_request_uses_policy_over_workflow(setup, op
         active_workflow="O teto deste workflow é de 5 parcelas.",
     )("usedigi-policy-first", model, optimize=True)
 
-    assert "via boleto, em até 10 pagamentos" in turn(opening).content
+    assert turn(opening).content == "O parcelamento é via boleto, em até 10 pagamentos."
     assert "pending_payment_quote" not in SessionStore().read("usedigi-policy-first")
     assert model.calls == 0
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "quero parcelar",
+        "eu gostaria de parcelar",
+        "queria parcelar a minha dívida",
+        "Eu prefiro pagar parcelado.",
+    ],
+)
+def test_usedigi_uses_workflow_for_initial_installment_offer(setup, opening):
+    model = CountingModel(
+        responses=[
+            use(
+                "generate_payment_offer",
+                payment_type="installment",
+                method="boleto",
+                installments=3,
+                policy_path=USEDIGI_POLICY_PATH,
+            ),
+        ],
+    )
+    key = "usedigi-initial-workflow-quote"
+    turn = setup(
+        scope=2,
+        policy=USEDIGI_POLICY,
+        active_workflow="Ao escolher parcelar, simule o maior prazo permitido pela política.",
+    )(key, model, optimize=True)
+
+    preview = turn(opening)
+    offer = SessionStore().read(key)["pending_payment_quote"]["offer"]
+    assert offer["installments"] == 3
+    assert preview.additional_kwargs["payment_quote_id"] == offer["offer_id"]
+    assert model.calls == 1
+    assert_no_financial_action(key)
+
+    assert "DUMMY-BOLETO-" in turn("sim").content
+    assert len(SessionStore().read(key)["agreements"]) == 1
+
+
+def test_usedigi_workflow_handles_confirmation_without_a_number_after_limit_inquiry(
+    setup,
+):
+    clarification = "Você quer simular em 2 ou 3 pagamentos no boleto?"
+    model = CountingModel(responses=[say(clarification)])
+    key = "usedigi-count-clarification"
+    turn = setup(
+        scope=2,
+        policy=USEDIGI_POLICY,
+        active_workflow="Informe o limite quando perguntado. Esclareça uma escolha ambígua.",
+    )(key, model, optimize=True)
+
+    assert turn("Qual é o limite de parcelas?").content == (
+        "O parcelamento é via boleto, em até 3 pagamentos."
+    )
+    assert turn("sim").content == clarification
+    assert model.calls == 1
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
 
 
 @pytest.mark.parametrize(
@@ -707,7 +764,7 @@ def test_usedigi_explicit_installments_use_the_requested_count_or_policy_limit(
             "{{installment_terms}}\nPodemos fechar o acordo nessas condições?\n```"
         ),
     )(key, model, optimize=True)
-    turn("quero parcelar")
+    assert "em até 10 pagamentos" in turn("Qual é o limite de parcelas?").content
     reply = turn(choice).content
     pending = SessionStore().read(key).get("pending_payment_quote")
     if count > 10:

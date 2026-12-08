@@ -129,16 +129,16 @@ def payment_options(session, payment_type):
         return None
 
 
-def modality_reply(options):
+def modality_reply(options, *, ask_for_count=True):
     methods = " ou ".join(METHOD_LABELS[method] for method in options["methods"])
     if options["payment_type"] == "cash":
         if len(options["methods"]) == 1:
             return f"O pagamento à vista é via {methods}. Quer simular por esse meio?"
         return f"Para pagar à vista, você prefere {methods}?"
-    return (
-        f"O parcelamento é via {methods}, em até {options['installments']} pagamentos. "
-        "Em quantos pagamentos você quer seguir?"
+    reply = (
+        f"O parcelamento é via {methods}, em até {options['installments']} pagamentos."
     )
+    return reply + (" Em quantos pagamentos você quer seguir?" if ask_for_count else "")
 
 
 def cash_discount_reply(session, options, method, *, refused_percentage=None):
