@@ -1412,11 +1412,11 @@ class DirectReplyMiddleware(AgentMiddleware):
                 offer = payload["offer"]
                 quote_metadata["payment_quote_id"] = offer["offer_id"]
                 if not declines:
-                    custom = payment_quote.workflow_installment_preview(
+                    custom = payment_quote.workflow_payment_preview(
                         offer,
                         payload["method"],
                         runtime.context,
-                        compact_rounding=session.get("portfolio_scope_id") == 2,
+                        scope_id=session.get("portfolio_scope_id"),
                     )
                     if custom is not None:
                         reply = custom
