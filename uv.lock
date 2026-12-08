@@ -1712,7 +1712,7 @@ wheels = [
 
 [[package]]
 name = "simple-agent-template"
-version = "0.22.38"
+version = "0.22.39"
 source = { editable = "." }
 dependencies = [
     { name = "langchain" },

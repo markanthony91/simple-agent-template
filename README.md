@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.38)
+# Agent Runtime — OKF simulator (0.22.39)
+
+## 0.22.39 — máximo de parcelas elegível na UseDigi
+
+O atalho do escopo 2 usa o limite calculado pelo validador quando a parcela
+mínima reduz o teto da política para aquela dívida. A entrada obrigatória e o
+arredondamento em centavos entram na mesma validação usada pela oferta.
 
 ## 0.22.38 — parcelamento pela política da UseDigi
 
