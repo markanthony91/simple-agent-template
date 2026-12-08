@@ -35,11 +35,12 @@ def payment_runtime(isolated, scope=2):
     return runtime
 
 
-def payment_chat(runtime, scope=2, tenant=TENANT):
+def payment_chat(runtime, scope=2, tenant=TENANT, *, guard=False):
     return conversation(
         runtime,
         quote_request("pix-preview"),
         say("Você quer seguir nas condições apresentadas?"),
+        guard=guard,
         context={"portfolio_context": {"scope_id": scope, "tenant_id": tenant}},
     )
 
@@ -117,6 +118,20 @@ def test_accepts_explicit_free_text_without_another_chat_model_turn(
         1,
         0,
     ]
+
+
+def test_usedigi_guard_keeps_valid_free_text_acceptance(isolated, monkeypatch):
+    classify = Mock(return_value="ACEITE")
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    _, turn = payment_chat(payment_runtime(isolated), guard=True)
+    quote = show_preview(turn)
+
+    messages = turn("Topo")
+    result = json.loads(messages[-2].content)
+    assert result["created"] and result["payment"]["is_simulation"]
+    assert result["offer"]["offer_id"] == quote["offer"]["offer_id"]
+    assert "informe o e-mail" in messages[-1].content
+    classify.assert_called_once()
 
 
 @pytest.mark.parametrize(
