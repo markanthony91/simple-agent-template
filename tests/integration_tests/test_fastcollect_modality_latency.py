@@ -1,5 +1,6 @@
 """Compare local graph turns against the navigation seen in the chat."""
 
+import json
 import socket
 from functools import wraps
 from time import perf_counter, sleep
@@ -72,6 +73,15 @@ USEDIGI_TEN_PAYMENT_POLICY = USEDIGI_POLICY.replace(
     "  max_installments: 3",
     '  max_installments: 10\n  min_installment_amount: "50.00"\n'
     '  down_payment: {allowed: true, min_percentage: "10"}',
+)
+USEDIGI_THIRTY_PAYMENT_POLICY = USEDIGI_TEN_PAYMENT_POLICY.replace(
+    "max_installments: 10", "max_installments: 30"
+)
+USEDIGI_MAXIMUM_TERM_WORKFLOW = (
+    "Ao escolher parcelar sem informar a quantidade, simule o maior prazo efetivo. "
+    "Ao pedir um prazo indisponível, explique o limite sem trocar a escolha.\n"
+    "```installment-quote\nO total da proposta é de {{total_amount}}.\n"
+    "{{installment_terms}}\nPodemos fechar o acordo nessas condições?\n```"
 )
 USEDIGI_CASH_ONLY_POLICY = USEDIGI_POLICY.replace(
     "payment_types: [cash, installment]", "payment_types: [cash]"
@@ -641,6 +651,105 @@ def test_usedigi_uses_workflow_for_initial_installment_offer(setup, opening):
         "416.67",
         "416.66",
     ]
+
+
+@pytest.mark.parametrize(("floor", "limit"), [("50.00", 25), ("0.00", 30)])
+def test_usedigi_workflow_receives_the_effective_installment_limit(setup, floor, limit):
+    class LimitAwareModel(CountingModel):
+        def _generate(self, messages, *args, **kwargs):
+            assert any(
+                message.type == "system"
+                and f"Limite efetivo validado para o parcelamento deste contrato: {limit} pagamentos"
+                in message.content
+                for message in messages
+            )
+            return super()._generate(messages, *args, **kwargs)
+
+    model = LimitAwareModel(
+        responses=[
+            use(
+                "generate_payment_offer",
+                payment_type="installment",
+                method="boleto",
+                installments=limit,
+                policy_path=USEDIGI_POLICY_PATH,
+            )
+        ]
+    )
+    key = "usedigi-initial-effective-limit"
+    turn = setup(
+        scope=2,
+        amount="1250.00",
+        policy=USEDIGI_THIRTY_PAYMENT_POLICY.replace(
+            'min_installment_amount: "50.00"', f'min_installment_amount: "{floor}"'
+        ),
+        active_workflow=USEDIGI_MAXIMUM_TERM_WORKFLOW,
+    )(key, model, optimize=True)
+
+    preview = turn("parcelar")
+    offer = SessionStore().read(key)["pending_payment_quote"]["offer"]
+    assert offer["installments"] == limit
+    assert offer["negotiated_amount"] == "1250.00"
+    if limit == 25:
+        assert offer["installment_schedule"] == ["50.00"] * 25
+    assert preview.additional_kwargs["payment_quote_id"] == offer["offer_id"]
+    assert model.calls == 1
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize("mode", ["retry", "explicit", "repeated_refusal"])
+def test_usedigi_installment_floor_recovery_preserves_the_customer_choice(setup, mode):
+    class RecoveryModel(CountingModel):
+        def _generate(self, messages, *args, **kwargs):
+            if self.calls == 2:
+                refusal = json.loads(messages[-1].content)
+                assert messages[-1].name == "generate_payment_offer"
+                assert refusal["reason"] == "installment_amount_below_minimum"
+                assert refusal["effective_installment_limit"] == 25
+                assert refusal["recoverable"] is True
+            return super()._generate(messages, *args, **kwargs)
+
+    def quote(count):
+        return use(
+            "generate_payment_offer",
+            payment_type="installment",
+            method="boleto",
+            installments=count,
+            policy_path=USEDIGI_POLICY_PATH,
+        )
+
+    explanation = "Em 30 parcelas não é possível. Neste contrato, o limite é de 25."
+    model = RecoveryModel(
+        responses=[
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            quote(30),
+            say(explanation)
+            if mode == "explicit"
+            else quote(25 if mode == "retry" else 30),
+        ]
+    )
+    key = "usedigi-installment-floor-recovery"
+    turn = setup(
+        scope=2,
+        amount="1250.00",
+        policy=USEDIGI_THIRTY_PAYMENT_POLICY,
+        active_workflow=USEDIGI_MAXIMUM_TERM_WORKFLOW,
+    )(key, model, optimize=False)
+
+    reply = turn("Quero pagar em 30 parcelas" if mode == "explicit" else "parcelar")
+    state = SessionStore().read(key)
+    if mode == "retry":
+        offer = state["pending_payment_quote"]["offer"]
+        assert offer["installment_schedule"] == ["50.00"] * 25
+        assert reply.additional_kwargs["payment_quote_id"] == offer["offer_id"]
+    else:
+        assert "pending_payment_quote" not in state
+        if mode == "explicit":
+            assert reply.content == explanation
+        else:
+            assert "25 pagamentos" in reply.content
+    assert model.calls == 3
+    assert_no_financial_action(key)
 
 
 def test_usedigi_workflow_handles_confirmation_without_a_number_after_limit_inquiry(
