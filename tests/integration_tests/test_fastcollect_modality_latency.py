@@ -888,6 +888,7 @@ def test_usedigi_workflow_handles_confirmation_without_a_number_after_limit_inqu
 @pytest.mark.parametrize(
     "message",
     [
+        "Quero parcelar",
         "Pode parcelar?",
         "Pode ser parcelado?",
         "Quero pagar em 2x",
@@ -897,16 +898,56 @@ def test_usedigi_workflow_handles_confirmation_without_a_number_after_limit_inqu
     ],
 )
 def test_usedigi_uses_cash_only_policy_over_installment_workflow(setup, message):
+    class CashOnlyModel(CountingModel):
+        def _generate(self, messages, *args, **kwargs):
+            assert any(
+                "pagamento à vista via Pix. Parcelamento não é elegível."
+                in message.content
+                for message in messages
+                if message.type == "system"
+            )
+            return super()._generate(messages, *args, **kwargs)
+
     key = "usedigi-cash-only"
-    model = CountingModel(responses=[say("Chamou o modelo indevidamente")])
+    answer = "Para este contrato, você pode quitar à vista pelo Pix. Quer avaliar essa opção?"
+    model = CashOnlyModel(responses=[say(answer)])
     turn = setup(
         scope=2,
         policy=USEDIGI_CASH_ONLY_POLICY,
         active_workflow="O parcelamento vai até 5 vezes.",
     )(key, model, optimize=True)
 
-    assert "pagamento somente à vista" in turn(message).content
-    assert model.calls == 0
+    assert turn(message).content == answer
+    assert model.calls == 1
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
+
+
+def test_usedigi_can_quote_cash_after_explaining_installments_are_unavailable(setup):
+    answer = "Para este contrato, você pode quitar à vista pelo Pix."
+    model = CountingModel(
+        responses=[
+            say(answer),
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            use(
+                "generate_payment_offer",
+                payment_type="cash",
+                method="pix",
+                installments=1,
+                policy_path=USEDIGI_POLICY_PATH,
+            ),
+        ]
+    )
+    key = "usedigi-cash-only-follow-up"
+    turn = setup(scope=2, policy=USEDIGI_CASH_ONLY_POLICY)(key, model, optimize=True)
+
+    assert turn("Quero parcelar").content == answer
+    assert "pending_payment_quote" not in SessionStore().read(key)
+
+    assert turn("Quero pagar à vista no Pix").additional_kwargs["payment_quote_id"]
+    quote = SessionStore().read(key)["pending_payment_quote"]
+    assert quote["offer"]["payment_type"] == "cash"
+    assert quote["method"] == "pix"
     assert_no_financial_action(key)
 
 
@@ -950,7 +991,8 @@ def test_usedigi_cash_only_policy_rejects_installment_tool_with_retained_method(
 
 
 def test_usedigi_offers_installments_again_after_new_policy_is_pinned(setup):
-    model = CountingModel(responses=[say("Chamou o modelo indevidamente")])
+    answer = "Por aqui, o pagamento deste contrato é à vista via Pix."
+    model = CountingModel(responses=[say(answer)])
     old_turn = setup(scope=2, policy=USEDIGI_CASH_ONLY_POLICY, release="cash-only")(
         "usedigi-before-restore", model, optimize=True
     )
@@ -958,9 +1000,9 @@ def test_usedigi_offers_installments_again_after_new_policy_is_pinned(setup):
         scope=2, policy=USEDIGI_TEN_PAYMENT_POLICY, release="installments-restored"
     )("usedigi-after-restore", model, optimize=True)
 
-    assert "pagamento somente à vista" in old_turn("Pode parcelar?").content
+    assert old_turn("Pode parcelar?").content == answer
     assert "em até 10 pagamentos" in new_turn("Pode parcelar?").content
-    assert model.calls == 0
+    assert model.calls == 1
 
 
 @pytest.mark.parametrize(

@@ -956,9 +956,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             else None
         )
         if usedigi_installments and usedigi_installments["payment_type"] == "cash":
-            return self._modality_message(
-                "O parcelamento está indisponível. Esta política prevê pagamento somente à vista."
-            )
+            return None
         if (
             pending
             and not cash_discount
@@ -2485,13 +2483,23 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     and not unbound
                     and not session.get("agreements")
                     and (options := payment_options(session, "installment"))
-                    and options["payment_type"] == "installment"
                 ):
-                    quote_rule += (
-                        "\nLimite efetivo validado para o parcelamento deste contrato: "
-                        f"{options['installments']} pagamentos. Use esse limite "
-                        "ao aplicar o Workflow e preserve o prazo escolhido se permitido."
-                    )
+                    if options["payment_type"] == "cash":
+                        methods = " ou ".join(
+                            METHOD_LABELS[value] for value in options["methods"]
+                        )
+                        quote_rule += (
+                            "\nA política validada para este contrato autoriza somente "
+                            f"pagamento à vista via {methods}. Parcelamento não é elegível. "
+                            "Use essa informação no Workflow e aguarde a escolha do cliente "
+                            "antes de simular a opção à vista."
+                        )
+                    else:
+                        quote_rule += (
+                            "\nLimite efetivo validado para o parcelamento deste contrato: "
+                            f"{options['installments']} pagamentos. Use esse limite "
+                            "ao aplicar o Workflow e preserve o prazo escolhido se permitido."
+                        )
             elif context_scope and context_scope[0] == 5:
                 quote_rule += (
                     " Ao explicar o limite de parcelamento da política, conte a entrada como "
