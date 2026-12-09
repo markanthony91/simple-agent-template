@@ -561,6 +561,8 @@ def resumes_refusal(text: str) -> bool:
 
 
 def installment_limit_reply(limit) -> str | None:
+    if type(limit) is int and 2 <= limit <= 360:
+        return f"Para este contrato, o limite é de {limit} pagamentos no total."
     if not isinstance(limit, dict):
         return None
     total = limit.get("max_payments")

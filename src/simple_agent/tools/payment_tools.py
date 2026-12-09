@@ -21,6 +21,7 @@ from simple_agent.services.channel_console import ChannelConsoleError, request_j
 from simple_agent.services.offer_policy import (
     CanonicalPolicyRequired,
     DownPaymentRequired,
+    InstallmentAmountBelowMinimum,
     InstallmentLimitExceeded,
     money,
     policy_document_scope,
@@ -239,6 +240,11 @@ def generate_payment_offer(
                 refusal = {"created": False, "reason": str(exc)}
                 if state.get("portfolio_scope_id") == 5:
                     refusal["installment_limit"] = exc.limit
+                return _json(refusal)
+            except InstallmentAmountBelowMinimum as exc:
+                refusal = {"created": False, "reason": str(exc)}
+                if state.get("portfolio_scope_id") == 2 and exc.max_payments >= 2:
+                    refusal["effective_installment_limit"] = exc.max_payments
                 return _json(refusal)
             except (KeyError, ValueError, ArithmeticError) as exc:
                 reason = (

@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.48)
+# Agent Runtime — OKF simulator (0.22.49)
+
+## 0.22.49 — limite efetivo de parcelamento na UseDigi
+
+O modelo recebe o limite validado pelo backend para o contrato antes de
+simular. Se a parcela ficar abaixo do mínimo, a ferramenta devolve o limite
+efetivo e o Workflow orienta a continuação em uma única tentativa adicional.
 
 ## 0.22.48 — continuidade do aceite à vista na UseDigi
 

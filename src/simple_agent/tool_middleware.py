@@ -266,9 +266,14 @@ def render_direct_reply(
     if tool_name != "generate_payment_offer":
         return None
     if not payload.get("created") and not payload.get("simulated"):
-        if payload.get("reason") == "policy_terms_exceeded" and (
+        if payload.get("reason") in {
+            "policy_terms_exceeded",
+            "installment_amount_below_minimum",
+        } and (
             limit := payment_quote.installment_limit_reply(
-                payload.get("installment_limit")
+                payload.get(
+                    "effective_installment_limit", payload.get("installment_limit")
+                )
             )
         ):
             return limit + (
@@ -1392,6 +1397,20 @@ class DirectReplyMiddleware(AgentMiddleware):
             "policy_not_found": "Navigate OKF indexes to find and read the applicable policy. Never guess a path.",
             "policy_scope_mismatch": "Locate and read the policy matching the institution and product returned by identity verification.",
         }.get(payload.get("reason"))
+        limit = payload.get("effective_installment_limit")
+        if (
+            payload.get("reason") == "installment_amount_below_minimum"
+            and type(limit) is int
+            and limit >= 2
+        ):
+            recovery = (
+                f"O limite efetivo validado é {limit} pagamentos. Se a pessoa pediu "
+                "um prazo que não cabe, explique o limite e só apresente outra "
+                "condição se ela autorizou. Se a pessoa quis parcelar sem escolher "
+                "um prazo, siga a etapa de oferta inicial do Workflow. Se a etapa "
+                "prevê simular no maior prazo, tente uma vez com o limite efetivo "
+                "e preserve a política, o meio e os demais termos escolhidos."
+            )
         if not payload.get("created") and recovery and len(attempts) < 2:
             if not payload.get("recovery"):
                 payload.update(recoverable=True, recovery=recovery)
@@ -2334,6 +2353,18 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     "Em uma consulta apenas sobre o limite, responda com a condição "
                     "validada sem tratar a pergunta como uma escolha."
                 )
+                if (
+                    session.get("identity_verified")
+                    and not unbound
+                    and not session.get("agreements")
+                    and (options := payment_options(session, "installment"))
+                    and options["payment_type"] == "installment"
+                ):
+                    quote_rule += (
+                        "\nLimite efetivo validado para o parcelamento deste contrato: "
+                        f"{options['installments']} pagamentos. Use esse limite "
+                        "ao aplicar o Workflow e preserve o prazo escolhido se permitido."
+                    )
             elif context_scope and context_scope[0] == 5:
                 quote_rule += (
                     " Ao explicar o limite de parcelamento da política, conte a entrada como "
