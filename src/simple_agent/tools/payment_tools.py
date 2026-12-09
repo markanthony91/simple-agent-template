@@ -34,6 +34,7 @@ from simple_agent.services.payment_quote import (
     fastcollect_web_demo,
     free_text_consent_enabled,
     remember_cash_negotiation,
+    usedigi_quote_block_reason,
 )
 from simple_agent.services.payment_policy import (
     validate_requested_payment_policy,
@@ -158,6 +159,10 @@ def generate_payment_offer(
                 thread_id(runtime), persist_payments=True
             ) as state,
         ):
+            if state.get("portfolio_scope_id") == 2 and (
+                blocked := usedigi_quote_block_reason(runtime.state.get("messages", []))
+            ):
+                return _json({"created": False, "reason": blocked})
             if not state.get("identity_verified"):
                 return _json(
                     {"created": False, "reason": "identity_verification_required"}

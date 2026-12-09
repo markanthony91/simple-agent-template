@@ -383,6 +383,20 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return None
         user = messages[-1]
         text = payment_quote.reply_text(user.content)
+        scope = portfolio_context(runtime)
+        if scope and scope[0] == 2 and payment_quote.withdraws_quote(text):
+            key = get_config().get("configurable", {}).get("thread_id")
+            sessions = SessionStore()
+            if key and sessions.exists(key):
+                with sessions.transaction(key) as current:
+                    if scope == (
+                        current.get("portfolio_scope_id"),
+                        current.get("portfolio_tenant_id"),
+                    ):
+                        current.pop("pending_payment_quote", None)
+                        current.pop("installment_due_date_pending", None)
+                        payment_quote.clear_cash_negotiation(current)
+            return None
         acceptance = payment_quote.acceptance(text)
         previous = messages[-2] if len(messages) > 1 else None
         metadata = (
@@ -1389,6 +1403,15 @@ class DirectReplyMiddleware(AgentMiddleware):
             payload = {}
         if not isinstance(payload, dict):
             payload = {}
+        if (
+            payload.get("reason")
+            in {
+                "quote_during_identity_verification",
+                "quote_withdrawn_by_customer",
+            }
+            and len(attempts) == 1
+        ):
+            return None
         recovery = {
             "canonical_policy_required": "Read canonical_policy_path returned in this result with okf_read. Then retry once with that exact policy_path and the customer's existing payment type, method and installments. Do not ask the customer to repeat their choices. The target must pass all normal policy and receipt validations.",
             "offer_terms_missing": "Use the installment count already chosen in this conversation. If it is still missing or ambiguous, ask only for that field; never invent it.",
@@ -1899,7 +1922,11 @@ def _retry_premature_request(
                 and message.content
                 and not getattr(message, "tool_calls", [])
             ][-6:]
-            options = payment_options(session, "installment") or {}
+            options = (
+                payment_options(session, "installment")
+                if not payment_quote.usedigi_quote_block_reason(request.messages)
+                else None
+            ) or {}
             limit = (
                 options.get("installments")
                 if options.get("payment_type") == "installment"
@@ -2295,6 +2322,24 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
         ]
         overrides = {}
         history = request.state.get("messages", request.messages)
+        if (
+            context_scope
+            and context_scope[0] == 2
+            and (blocked_quote := payment_quote.usedigi_quote_block_reason(history))
+        ):
+            tools = [tool for tool in tools if tool.name != "generate_payment_offer"]
+            instruction = (
+                "\nConclua a etapa de identificação e contextualize o contrato. Aguarde "
+                "a manifestação da pessoa antes de avançar para uma simulação."
+                if blocked_quote == "quote_during_identity_verification"
+                else "\nA pessoa corrigiu a intenção. Retome a consulta ao contrato "
+                "sem apresentar a prévia retirada nem conduzir para o aceite."
+            )
+            content = (
+                content + instruction
+                if isinstance(content, str)
+                else [*content, {"type": "text", "text": instruction}]
+            )
         if (
             context_scope
             and context_scope[0] in {2, 5}

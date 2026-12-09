@@ -18,6 +18,7 @@ from simple_agent.tool_middleware import (
     filter_enabled_tools,
     payment_confirmation,
 )
+from simple_agent.tools.collection_tools import verify_and_get_customer
 from simple_agent.tools.okf_tools import okf_index, okf_read
 from simple_agent.tools.payment_tools import generate_payment_offer
 from tests.unit_tests.test_direct_replies import CountingModel
@@ -158,6 +159,8 @@ def setup(isolated, monkeypatch):
                 **({"principal_balance": amount} if principal_demo else {}),
             },
         }
+        if not verified:
+            fixture["identity_policy"] = {"cpf_mode": "first3", "secondary": "none"}
         SimulatorStore.for_portfolio(scope).save(fixture)
         files = {
             "index.md": "# Laboratório",
@@ -180,7 +183,12 @@ def setup(isolated, monkeypatch):
                     session["fastcollect_principal_demo"] = True
             graph = create_agent(
                 model=model,
-                tools=[okf_index, okf_read, generate_payment_offer],
+                tools=[
+                    okf_index,
+                    okf_read,
+                    generate_payment_offer,
+                    *([verify_and_get_customer] if not verified else []),
+                ],
                 middleware=[
                     filter_enabled_tools,
                     *([payment_confirmation] if optimize else []),
@@ -694,6 +702,110 @@ def test_usedigi_workflow_receives_the_effective_installment_limit(setup, floor,
         assert offer["installment_schedule"] == ["50.00"] * 25
     assert preview.additional_kwargs["payment_quote_id"] == offer["offer_id"]
     assert model.calls == 1
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize(
+    ("opening", "payment_request", "correction"),
+    [
+        ("Empréstimo consignado", "parcelar", "não falei sobre parcelamento"),
+        (
+            "quero parcelar minha dívida",
+            "pode seguir com o que pedi",
+            "eu não pedi pra parcelar",
+        ),
+        (
+            "quero consultar meu contrato",
+            "quero dividir o que devo",
+            "na verdade, só queria entender essa parcela",
+        ),
+        (
+            "Empréstimo consignado",
+            "quero pagar parcelado",
+            "não solicitei nenhuma proposta, só queria consultar o contrato",
+        ),
+    ],
+)
+def test_usedigi_waits_after_identity_and_withdraws_a_corrected_quote(
+    setup, opening, payment_request, correction
+):
+    class QuoteAwareModel(CountingModel):
+        def bind_tools(self, tools, *args, **kwargs):
+            self._call_state["quote_available"] = any(
+                tool.name == "generate_payment_offer" for tool in tools
+            )
+            return super().bind_tools(tools, *args, **kwargs)
+
+        def _generate(self, messages, *args, **kwargs):
+            if self.calls in {2, 3, 4, 6, 7}:
+                assert self._call_state["quote_available"] is False
+                assert all(
+                    "Limite efetivo validado" not in message.content
+                    for message in messages
+                    if message.type == "system"
+                )
+            if self.calls == 5:
+                assert self._call_state["quote_available"] is True
+            if self.calls in {4, 7}:
+                reason = (
+                    "quote_during_identity_verification"
+                    if self.calls == 4
+                    else "quote_withdrawn_by_customer"
+                )
+                assert messages[-1].type == "tool"
+                assert reason in messages[-1].content
+            return super()._generate(messages, *args, **kwargs)
+
+    def offer():
+        return use(
+            "generate_payment_offer",
+            payment_type="installment",
+            method="boleto",
+            policy_path=USEDIGI_POLICY_PATH,
+            installments=3,
+        )
+
+    model = QuoteAwareModel(
+        responses=[
+            say("Pode informar os três primeiros dígitos?"),
+            use("verify_and_get_customer", cpf="123"),
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            offer(),
+            say("A parcela apresentou uma divergência no processamento."),
+            offer(),
+            offer(),
+            say("Vamos voltar à consulta do contrato."),
+        ]
+    )
+    key = "usedigi-after-identification"
+    turn = setup(
+        scope=2,
+        verified=False,
+        amount="1250.00",
+        policy=USEDIGI_POLICY,
+        active_workflow=(
+            "Após a identificação, contextualize o contrato e aguarde a reação. "
+            + USEDIGI_MAXIMUM_TERM_WORKFLOW
+        ),
+    )(key, model, optimize=True)
+
+    turn(opening)
+    assert (
+        turn("123").content == "A parcela apresentou uma divergência no processamento."
+    )
+    state = SessionStore().read(key)
+    assert state["identity_verified"]
+    assert "pending_payment_quote" not in state
+    assert_no_financial_action(key)
+
+    preview = turn(payment_request)
+    assert preview.additional_kwargs["payment_quote_id"]
+    assert (
+        SessionStore().read(key)["pending_payment_quote"]["offer"]["installments"] == 3
+    )
+
+    assert turn(correction).content == "Vamos voltar à consulta do contrato."
+    assert "pending_payment_quote" not in SessionStore().read(key)
     assert_no_financial_action(key)
 
 
