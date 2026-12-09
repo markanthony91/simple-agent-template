@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.50)
+# Agent Runtime — OKF simulator (0.22.51)
+
+## 0.22.51 — desistência e retomada da prévia na UseDigi
+
+Uma desistência seguida de um pedido de consulta encerra a prévia em aberto
+no escopo 2. Uma pergunta sobre fechar mantém a prévia original disponível
+para o próximo aceite explícito, sem gerar outra simulação.
 
 ## 0.22.50 — consulta antes da proposta na UseDigi
 

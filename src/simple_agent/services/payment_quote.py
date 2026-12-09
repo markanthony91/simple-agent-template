@@ -221,13 +221,14 @@ _QUOTE_WITHDRAWAL = re.compile(
     r"(?:(?:na verdade|olha|calma)[, ]+)?(?:eu )?"
     r"(?:n[aã]o (?:falei|perguntei|estou falando) (?:sobre|de|em) "
     r"(?:parcelamento|proposta|negocia[cç][aã]o|acordo)"
-    r"|n[aã]o (?:pedi|solicitei|quero) "
+    r"|n[aã]o (?:pedi|solicitei|quero)(?: mais)? "
     r"(?:(?:para |pra )?(?:parcelar|negociar)|"
     r"(?:algum[ao]? |um |uma |nenhum[ao]? |essa |esse )?"
     r"(?:proposta|parcelamento|acordo|simula[cç][aã]o))"
     r"|s[oó] (?:quero|queria) (?:consultar|entender|saber (?:de|sobre)) "
     r"(?:(?:o|a) )?(?:(?:meu|minha|esse|essa) )?"
-    r"(?:contrato|parcela|pend[eê]ncia|d[ií]vida))"
+    r"(?:contrato|parcela|pend[eê]ncia|d[ií]vida)"
+    r"|desisti|n[aã]o vou fechar|(?:deixa|deixe) (?:pra|para) l[áa])"
 )
 
 
@@ -235,18 +236,38 @@ def withdraws_quote(text: str) -> bool:
     text = text.strip(" .!?")
     if _QUOTE_WITHDRAWAL.fullmatch(text):
         return True
-    first, separator, second = text.rpartition(", ")
+    clauses = re.fullmatch(r"(.+)[,.;] (.+)", text)
     return bool(
-        separator
-        and _QUOTE_WITHDRAWAL.fullmatch(first)
-        and _QUOTE_WITHDRAWAL.fullmatch(second)
+        clauses
+        and _QUOTE_WITHDRAWAL.fullmatch(clauses[1])
+        and (
+            _QUOTE_WITHDRAWAL.fullmatch(clauses[2])
+            or re.fullmatch(
+                r"(?:quero|queria) consultar(?: (?:(?:o|a|meu|minha) )?"
+                r"(?:contrato|parcela|pend[eê]ncia|d[ií]vida|saldo|vencimento))?",
+                clauses[2],
+            )
+        )
     )
 
 
 def usedigi_quote_block_reason(messages) -> str | None:
-    for message in reversed(messages):
+    history = iter(reversed(messages))
+    for message in history:
         if message.type == "human":
-            if withdraws_quote(reply_text(message.content)):
+            text = reply_text(message.content)
+            if asks_to_close_quote(text):
+                return "quote_closing_question"
+            while (
+                acceptance(text)
+                or natural_quote_acceptance(text, scope_id=2)
+                or asks_to_close_quote(text)
+            ):
+                previous = next(
+                    (turn for turn in history if turn.type == "human"), None
+                )
+                text = reply_text(previous.content) if previous is not None else ""
+            if withdraws_quote(text):
                 return "quote_withdrawn_by_customer"
             break
         if (message.type == "tool" and message.name == "verify_and_get_customer") or (
@@ -582,6 +603,20 @@ def natural_quote_acceptance(text: str, *, scope_id: int | None = None) -> bool:
     )
 
 
+def asks_to_close_quote(text: str) -> bool:
+    if not text.endswith("?"):
+        return False
+    question = re.sub(
+        r"^(?:d[áa] (?:para|pra)|posso|poderia|consegue) ",
+        "podemos ",
+        re.sub(r"^ser[áa] que ", "", text.rstrip(" ?")).removesuffix(" assim"),
+    )
+    return bool(
+        re.search(r"\b(?:fechar|confirmar|concluir|seguir|prosseguir)\b", question)
+        and natural_quote_acceptance(question, scope_id=2)
+    )
+
+
 # A new subject, payment method or number must return to the normal conversation.
 _CONTINUATION_WORDS = frozenset(
     """a agora ainda as assim com como da de desse dessa desses dessas do e ele ela
@@ -664,9 +699,23 @@ def reply_to_current_quote(
     if latest is None or latest.id != message_id or shown is None or shown.type != "ai":
         return ""
     offer = pending["offer"]
-    while scope_id == 2 and shown.content == QUOTE_EMAIL_CONFIRMATION:
-        if not _email_before_reminder(shown, next(history, None), offer["offer_id"]):
-            return ""
+    while scope_id == 2:
+        if shown.additional_kwargs.get("payment_quote_clarification"):
+            question = next(history, None)
+            if (
+                shown.additional_kwargs.get("payment_quote_id") != offer["offer_id"]
+                or question is None
+                or question.type != "human"
+                or not asks_to_close_quote(reply_text(question.content))
+            ):
+                return ""
+        elif shown.content == QUOTE_EMAIL_CONFIRMATION:
+            if not _email_before_reminder(
+                shown, next(history, None), offer["offer_id"]
+            ):
+                return ""
+        else:
+            break
         shown = next(history, None)
         if shown is None or shown.type != "ai":
             return ""
