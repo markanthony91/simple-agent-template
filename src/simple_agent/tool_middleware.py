@@ -1865,17 +1865,45 @@ def _opening_requests_identity(response: ModelResponse) -> bool:
 
 
 def _unvalidated_usedigi_reply(
-    text: str, session: dict, messages, report: dict | None = None
+    text: str,
+    session: dict,
+    messages,
+    report: dict | None = None,
+    *,
+    clarifying_quote: bool = False,
 ) -> bool:
     normalized = _normalize(text)
     if CUSTOMER_EMAIL_REQUEST.search(normalized) and not session.get("agreements"):
         return True
-    if PROPOSAL_ACCEPTANCE_REQUEST.search(normalized):
+    if not clarifying_quote and PROPOSAL_ACCEPTANCE_REQUEST.search(normalized):
         return True
     return bool(
         NEGOTIATION_TERMS.search(normalized)
         and (report or audit_response(text, session, tool_messages=messages))["issues"]
     )
+
+
+def _usedigi_clarification_quote_id(request: ModelRequest, session: dict) -> str | None:
+    if not (pending := session.get("pending_payment_quote")) or session.get(
+        "agreements"
+    ):
+        return None
+    offer = pending["offer"]
+    if offer.get("snapshot_id") != session.get("snapshot_id") or datetime.now(
+        timezone.utc
+    ) >= datetime.fromisoformat(offer["expires_at"]):
+        return None
+    history = request.state.get("messages", request.messages)
+    user = next((turn for turn in reversed(history) if turn.type == "human"), None)
+    if (
+        user
+        and payment_quote.asks_to_close_quote(payment_quote.reply_text(user.content))
+        and payment_quote.reply_to_current_quote(
+            history, user.id, pending, scope_id=2, context=request.runtime.context
+        )
+    ):
+        return offer["offer_id"]
+    return None
 
 
 def _retry_premature_request(
@@ -1906,15 +1934,44 @@ def _retry_premature_request(
     elif USEDIGI_PAYMENT_REPLY in tags:
         key = get_config()["configurable"]["thread_id"]
         session = SessionStore().read(key)
+        clarifying_quote = bool(_usedigi_clarification_quote_id(request, session))
         if not any(
             message.type == "ai"
             and not message.tool_calls
             and _unvalidated_usedigi_reply(
-                _plain_text(message.content), session, request.messages
+                _plain_text(message.content),
+                session,
+                request.messages,
+                clarifying_quote=clarifying_quote,
             )
             for message in response.result
         ):
             return None
+        if clarifying_quote:
+            return request.override(
+                tools=[],
+                tool_choice=None,
+                system_message=SystemMessage(
+                    content=(
+                        "Você é Sophia da UseDigi. Responda em uma frase natural que "
+                        "a pessoa pode seguir com a condição já apresentada se "
+                        "confirmar que quer continuar. Aguarde essa confirmação. "
+                        "Não peça e-mail ou outros dados, não repita valores ou "
+                        "parcelas e não diga que o acordo foi feito."
+                    )
+                ),
+                messages=[
+                    HumanMessage(
+                        content=json.dumps(
+                            {
+                                "pergunta": _latest_human_text(request),
+                                "limite_parcelamento_confirmado": None,
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+                ],
+            )
         if wording_only:
             dialogue = [
                 {"papel": message.type, "fala": _plain_text(message.content)[:600]}
@@ -2043,20 +2100,11 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
     tags = getattr(getattr(request, "model", None), "tags", None) or []
     form_greeting = FORM_GREETING in tags
     usedigi_payment_reply = USEDIGI_PAYMENT_REPLY in tags
-    clarified_quote_id = None
-    if (
-        usedigi_payment_reply
-        and payment_quote.asks_to_close_quote(
-            payment_quote.reply_text(latest_human_text)
-        )
-        and (pending := session.get("pending_payment_quote"))
-    ):
-        history = request.state.get("messages", request.messages)
-        user = next((turn for turn in reversed(history) if turn.type == "human"), None)
-        if user and payment_quote.reply_to_current_quote(
-            history, user.id, pending, scope_id=2, context=request.runtime.context
-        ):
-            clarified_quote_id = pending["offer"]["offer_id"]
+    clarified_quote_id = (
+        _usedigi_clarification_quote_id(request, session)
+        if usedigi_payment_reply
+        else None
+    )
     if form_greeting and _opening_requests_identity(response):
         raise RuntimeError("opening_identity_request_repeated")
     closed = "nostream" in tags and payment_quote.NO_MORE_OFFERS.search(
@@ -2105,7 +2153,13 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
         report = audit_response(text, session, tool_messages=request.messages)
         if usedigi_payment_reply:
             report.update(mode="pre_display", pre_display_protection=True)
-            if _unvalidated_usedigi_reply(text, session, request.messages, report):
+            if _unvalidated_usedigi_reply(
+                text,
+                session,
+                request.messages,
+                report,
+                clarifying_quote=bool(clarified_quote_id),
+            ):
                 report["status"] = "blocked"
         message.additional_kwargs["response_audit"] = report
         logger.info(

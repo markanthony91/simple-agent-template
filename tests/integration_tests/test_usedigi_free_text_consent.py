@@ -224,10 +224,18 @@ def test_usedigi_clarifies_before_accepting_same_quote(
 ):
     classify = Mock(return_value="ACEITE")
     monkeypatch.setattr(negotiation_presentation, "_generate", classify)
-    clarification = "Se a condição apresentada funciona para você, basta me dizer."
+    clarification = (
+        "Posso seguir com a proposta apresentada assim que você confirmar."
+        if terms
+        else "Se a condição apresentada funciona para você, basta me dizer."
+    )
+    premature_email = (
+        [say("Qual é o seu e-mail para enviar o acordo?")] * 2 if terms else []
+    )
     model, turn = conversation(
         payment_runtime(isolated),
         quote_request("preview", **terms),
+        *premature_email,
         say(clarification),
         guard=True,
         context={"portfolio_context": {"scope_id": 2, "tenant_id": TENANT}},
@@ -245,7 +253,7 @@ def test_usedigi_clarifies_before_accepting_same_quote(
 
     closed = json.loads(turn(answer)[-2].content)
     assert closed["created"] and closed["offer"]["offer_id"] == offer_id
-    assert model.calls == 2
+    assert model.calls == 2 + len(premature_email)
     session = SessionStore().read(KEY)
     assert len(session["agreements"]) == len(session["payments"]) == 1
     assert not session["deliveries"]
