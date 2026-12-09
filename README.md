@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.52)
+# Agent Runtime — OKF simulator (0.22.53)
+
+## 0.22.53 — resposta sobre parcelamento indisponível na UseDigi
+
+Quando a política do contrato só autoriza pagamento à vista, o Runtime
+fornece a modalidade e os meios validados ao modelo. O Workflow orienta
+como a Sophia comunica a condição ao cliente.
 
 ## 0.22.52 — esclarecimento sem coleta antecipada de e-mail na UseDigi
 
