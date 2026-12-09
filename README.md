@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.49)
+# Agent Runtime — OKF simulator (0.22.50)
+
+## 0.22.50 — consulta antes da proposta na UseDigi
+
+A simulação fica indisponível no turno em que o agente valida a identidade.
+A Sophia pode contextualizar a situação do contrato e retomar a negociação
+em um novo turno conforme o Workflow. Uma correção explícita da intenção,
+como “não falei sobre parcelamento”, retira a prévia pendente da sessão.
 
 ## 0.22.49 — limite efetivo de parcelamento na UseDigi
 

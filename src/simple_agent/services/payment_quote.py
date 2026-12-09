@@ -217,6 +217,49 @@ def reply_text(content) -> str:
     return " ".join(content.casefold().split()) if isinstance(content, str) else ""
 
 
+_QUOTE_WITHDRAWAL = re.compile(
+    r"(?:(?:na verdade|olha|calma)[, ]+)?(?:eu )?"
+    r"(?:n[aã]o (?:falei|perguntei|estou falando) (?:sobre|de|em) "
+    r"(?:parcelamento|proposta|negocia[cç][aã]o|acordo)"
+    r"|n[aã]o (?:pedi|solicitei|quero) "
+    r"(?:(?:para |pra )?(?:parcelar|negociar)|"
+    r"(?:algum[ao]? |um |uma |nenhum[ao]? |essa |esse )?"
+    r"(?:proposta|parcelamento|acordo|simula[cç][aã]o))"
+    r"|s[oó] (?:quero|queria) (?:consultar|entender|saber (?:de|sobre)) "
+    r"(?:(?:o|a) )?(?:(?:meu|minha|esse|essa) )?"
+    r"(?:contrato|parcela|pend[eê]ncia|d[ií]vida))"
+)
+
+
+def withdraws_quote(text: str) -> bool:
+    text = text.strip(" .!?")
+    if _QUOTE_WITHDRAWAL.fullmatch(text):
+        return True
+    first, separator, second = text.rpartition(", ")
+    return bool(
+        separator
+        and _QUOTE_WITHDRAWAL.fullmatch(first)
+        and _QUOTE_WITHDRAWAL.fullmatch(second)
+    )
+
+
+def usedigi_quote_block_reason(messages) -> str | None:
+    for message in reversed(messages):
+        if message.type == "human":
+            if withdraws_quote(reply_text(message.content)):
+                return "quote_withdrawn_by_customer"
+            break
+        if (message.type == "tool" and message.name == "verify_and_get_customer") or (
+            message.type == "ai"
+            and any(
+                call.get("name") == "verify_and_get_customer"
+                for call in message.tool_calls
+            )
+        ):
+            return "quote_during_identity_verification"
+    return None
+
+
 def fastcollect_web_demo(session: dict) -> bool:
     return session.get("portfolio_scope_id") == 5 and session.get("name_context") == {
         "provided": True,
