@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.51)
+# Agent Runtime — OKF simulator (0.22.52)
+
+## 0.22.52 — esclarecimento sem coleta antecipada de e-mail na UseDigi
+
+Quando a pessoa pergunta se pode fechar uma prévia válida, o Runtime mantém
+o vínculo com a condição exibida. Se a resposta antecipar a coleta de e-mail,
+a Sophia reformula apenas o esclarecimento e aguarda o aceite.
 
 ## 0.22.51 — desistência e retomada da prévia na UseDigi
 
