@@ -207,6 +207,80 @@ def test_usedigi_guard_keeps_valid_free_text_acceptance(isolated, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "answer", ["Sim, confirmo a proposta", "Bora concluir por mim"]
+)
+@pytest.mark.parametrize(
+    "question,terms",
+    [
+        ("Podemos fechar?", {}),
+        (
+            "Dá pra fechar assim?",
+            {"payment_type": "installment", "method": "boleto", "installments": 3},
+        ),
+    ],
+)
+def test_usedigi_clarifies_before_accepting_same_quote(
+    isolated, monkeypatch, answer, question, terms
+):
+    classify = Mock(return_value="ACEITE")
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    clarification = "Se a condição apresentada funciona para você, basta me dizer."
+    model, turn = conversation(
+        payment_runtime(isolated),
+        quote_request("preview", **terms),
+        say(clarification),
+        guard=True,
+        context={"portfolio_context": {"scope_id": 2, "tenant_id": TENANT}},
+    )
+    before = turn("Quero simular as condições.")
+    offer_id = before[-1].additional_kwargs["payment_quote_id"]
+    pending = SessionStore().read(KEY)["pending_payment_quote"]
+
+    clarified = turn(question)
+    assert [message.type for message in clarified[len(before) :]] == ["human", "ai"]
+    assert clarified[-1].content == clarification
+    assert SessionStore().read(KEY)["pending_payment_quote"] == pending
+    assert_no_financial_action(KEY)
+    classify.assert_not_called()
+
+    closed = json.loads(turn(answer)[-2].content)
+    assert closed["created"] and closed["offer"]["offer_id"] == offer_id
+    assert model.calls == 2
+    session = SessionStore().read(KEY)
+    assert len(session["agreements"]) == len(session["payments"]) == 1
+    assert not session["deliveries"]
+
+
+@pytest.mark.parametrize(
+    "correction",
+    [
+        "Não solicitei proposta, quero consultar.",
+        "Na verdade, eu não quero mais essa proposta. Quero consultar o contrato.",
+    ],
+)
+def test_usedigi_clears_withdrawn_quote_and_ignores_later_unqualified_acceptance(
+    isolated, correction
+):
+    _, turn = conversation(
+        payment_runtime(isolated),
+        quote_request("preview"),
+        quote_request("withdrawal-attempt"),
+        say("Vamos voltar à consulta do seu contrato."),
+        quote_request("reopen-attempt"),
+        say("Qual é a sua dúvida sobre o contrato?"),
+        context={"portfolio_context": {"scope_id": 2, "tenant_id": TENANT}},
+    )
+    show_preview(turn)
+
+    for text in (correction, "sim"):
+        messages = turn(text)
+        refusal = json.loads(messages[-2].content)
+        assert refusal["reason"] == "quote_withdrawn_by_customer"
+        assert "pending_payment_quote" not in SessionStore().read(KEY)
+        assert_no_financial_action(KEY)
+
+
+@pytest.mark.parametrize(
     "answer",
     [
         "Entendi.",

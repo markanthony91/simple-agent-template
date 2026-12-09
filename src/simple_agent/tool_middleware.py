@@ -1408,6 +1408,7 @@ class DirectReplyMiddleware(AgentMiddleware):
             in {
                 "quote_during_identity_verification",
                 "quote_withdrawn_by_customer",
+                "quote_closing_question",
             }
             and len(attempts) == 1
         ):
@@ -2042,6 +2043,20 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
     tags = getattr(getattr(request, "model", None), "tags", None) or []
     form_greeting = FORM_GREETING in tags
     usedigi_payment_reply = USEDIGI_PAYMENT_REPLY in tags
+    clarified_quote_id = None
+    if (
+        usedigi_payment_reply
+        and payment_quote.asks_to_close_quote(
+            payment_quote.reply_text(latest_human_text)
+        )
+        and (pending := session.get("pending_payment_quote"))
+    ):
+        history = request.state.get("messages", request.messages)
+        user = next((turn for turn in reversed(history) if turn.type == "human"), None)
+        if user and payment_quote.reply_to_current_quote(
+            history, user.id, pending, scope_id=2, context=request.runtime.context
+        ):
+            clarified_quote_id = pending["offer"]["offer_id"]
     if form_greeting and _opening_requests_identity(response):
         raise RuntimeError("opening_identity_request_repeated")
     closed = "nostream" in tags and payment_quote.NO_MORE_OFFERS.search(
@@ -2106,6 +2121,10 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
         )
         if report["status"] == "blocked":
             raise RuntimeError("usedigi_reply_unvalidated")
+        if clarified_quote_id and text.strip() and not message.invalid_tool_calls:
+            message.additional_kwargs.update(
+                payment_quote_id=clarified_quote_id, payment_quote_clarification=True
+            )
     return response
 
 
@@ -2328,13 +2347,22 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             and (blocked_quote := payment_quote.usedigi_quote_block_reason(history))
         ):
             tools = [tool for tool in tools if tool.name != "generate_payment_offer"]
-            instruction = (
-                "\nConclua a etapa de identificação e contextualize o contrato. Aguarde "
-                "a manifestação da pessoa antes de avançar para uma simulação."
-                if blocked_quote == "quote_during_identity_verification"
-                else "\nA pessoa corrigiu a intenção. Retome a consulta ao contrato "
-                "sem apresentar a prévia retirada nem conduzir para o aceite."
-            )
+            if blocked_quote == "quote_during_identity_verification":
+                instruction = (
+                    "\nConclua a etapa de identificação e contextualize o contrato. Aguarde "
+                    "a manifestação da pessoa antes de avançar para uma simulação."
+                )
+            elif blocked_quote == "quote_closing_question":
+                instruction = (
+                    "\nA pessoa perguntou sobre o fechamento. Esclareça como ela pode "
+                    "prosseguir com a condição já apresentada. Aguarde a confirmação "
+                    "dessa condição. Não repita o resumo nem solicite e-mail."
+                )
+            else:
+                instruction = (
+                    "\nA pessoa corrigiu a intenção. Retome a consulta ao contrato "
+                    "sem apresentar a prévia retirada nem conduzir para o aceite."
+                )
             content = (
                 content + instruction
                 if isinstance(content, str)
