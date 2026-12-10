@@ -697,10 +697,23 @@ def test_usedigi_retries_authorized_email_after_agreement_was_persisted(
     [
         ("sim", ["primeiro@example.test"], "accepted", []),
         ("sim", ["primeiro@example.test"], "accepted", ["Entendi", "Certo"]),
+        (
+            "Pode seguir com a proposta.",
+            ["primeiro@example.test"],
+            "accepted",
+            ["Podemos fechar?"],
+        ),
+        (
+            "Pode concluir e mandar o resumo por lá.",
+            ["primeiro@example.test", "correto@example.test"],
+            "accepted",
+            ["Posso fechar?", "Entendi", "Dá para concluir assim?"],
+        ),
         ("Pode seguir", ["primeiro@example.test", "correto@example.test"], "accepted", []),
         ("sim", ["primeiro@example.test"], "failed", []),
         ("não", ["primeiro@example.test"], None, []),
         ("Sim, mas não envie", ["primeiro@example.test"], None, []),
+        ("Aceito somente a proposta.", ["primeiro@example.test"], None, ["Podemos fechar?"]),
     ],
 )
 def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
@@ -736,6 +749,10 @@ def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
         return {"status": provider_status, "provider_id": "synthetic-provider"}
 
     monkeypatch.setattr(payment_tools, "request_json", channel_request)
+    classify = Mock(
+        return_value="PENDENTE" if answer == "Aceito somente a proposta." else "ACEITE"
+    )
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
     model, turn = conversation(
         payment_runtime(isolated),
         quote_request(
@@ -784,6 +801,8 @@ def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
     else:
         assert "Não foi possível solicitar o envio" in final[-1].content
     assert len(requests) == 1
+    if answer == "Pode concluir e mandar o resumo por lá.":
+        assert classify.call_args.args[2]["proposta_exibida"]["confirma_envio"] is True
     session = SessionStore().read(KEY)
     assert len(session["agreements"]) == len(session["deliveries"]) == 1
     assert next(iter(session["deliveries"].values()))["status"] == provider_status
