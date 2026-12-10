@@ -34,7 +34,9 @@ def scoped_service(state):
         return service, None
     allowed = ["GLOBAL"]
     if "fixture" in state:
-        directory = customer_knowledge(state, institution_root=True).get("okf_directory")
+        directory = customer_knowledge(state, institution_root=True).get(
+            "okf_directory"
+        )
         if isinstance(directory, str) and directory:
             allowed.append(service.canonical_directory(directory))
     return service, tuple(dict.fromkeys(allowed))
@@ -191,14 +193,17 @@ def okf_read(path: str, runtime: ToolRuntime) -> str:
 
 @tool
 @timed_tool
-def okf_read_section(path: str, heading: str, runtime: ToolRuntime) -> str:
-    """Read an exact section plus its YAML lifecycle, scope and policy metadata."""
+def okf_read_section(
+    path: str, heading: str, runtime: ToolRuntime, offset: int = 0
+) -> str:
+    """Read an exact section plus its YAML metadata. If OKF_NEXT_OFFSET appears,
+    call with the same path and heading and pass that value as offset for more."""
     started = perf_counter()
     try:
         service, allowed = _service(runtime)
         canonical = _authorized_path(service, allowed, path)
         with timed_phase("okf_document_read"):
-            result = service.read_section(canonical, heading)
+            result = service.read_section(canonical, heading, offset=offset)
         _receipt(runtime, service, canonical, result)
     except (FileNotFoundError, ValueError, KeyError, PermissionError) as error:
         result = _recoverable_error(

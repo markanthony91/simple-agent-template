@@ -40,7 +40,7 @@ def test_same_results_and_no_document_reads_on_hit(tmp_path, cache, scope, query
     indexed = OKFService(root, immutable_bundle=True)
     assert indexed.search(query, scope) == reference
     with patch.object(
-        indexed, "read_file", side_effect=AssertionError("unexpected read")
+        indexed, "read_source", side_effect=AssertionError("unexpected read")
     ):
         with capture_timing() as metrics:
             assert indexed.search(query, scope) == reference
@@ -71,7 +71,9 @@ def test_snapshot_storage_scope_and_limit_are_in_cache_key(tmp_path, cache):
         "10x"
     )  # Evicted old pinned version rebuilds correctly.
     short = OKFService(a.root, max_chars_per_file=1, immutable_bundle=True)
-    assert "No OKF matches" in short.search("10x")
+    assert "10 parcelas" in short.search("10x")
+    assert not short.search_hits("10x", preview=True)[1]
+    assert short.read_file("COMPANIES/a.md").endswith("#")
 
 
 def test_drafts_overrides_and_active_selection_bypass_cache(tmp_path, cache):
@@ -96,7 +98,7 @@ def test_drafts_overrides_and_active_selection_bypass_cache(tmp_path, cache):
 
 def test_one_build_for_concurrent_searches_and_budget_fallback(tmp_path, cache):
     service = OKFService(bundle(tmp_path / "v1"), immutable_bundle=True)
-    with patch.object(service, "read_file", wraps=service.read_file) as reader:
+    with patch.object(service, "read_source", wraps=service.read_source) as reader:
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(lambda _: service.search("3x"), range(8)))
     assert len(set(results)) == 1
@@ -104,7 +106,7 @@ def test_one_build_for_concurrent_searches_and_budget_fallback(tmp_path, cache):
     small = SearchIndexCache(max_bytes=1)
     assert small.get(service) is None
     with patch.object(
-        service, "read_file", side_effect=AssertionError("rebuilt oversize")
+        service, "read_source", side_effect=AssertionError("rebuilt oversize")
     ):
         assert small.get(service) is None
     assert small.size == 0
@@ -121,6 +123,43 @@ def test_total_byte_budget_evicts_without_changing_results(tmp_path, cache):
     assert len(cache.entries) == 1
     assert next(iter(cache.entries))[0] == str(b.root)
     assert cache.size <= cache.max_bytes
+
+
+def test_long_document_search_and_section_page(tmp_path, cache):
+    root = bundle(tmp_path / "published")
+    path = "COMPANIES/manual.md"
+    heading = "## Prazo e regularização"
+    meta = "---\ntype: Knowledge\nstatus: published\n---\n\n"
+    body = "| " + "informação " * 9000 + "prazoexclusivofinal | 72 horas |"
+    content = meta + "# Início\n" + "contexto\n" * 8000 + heading + "\n" + body
+    (root / path).write_text(content, encoding="utf-8")
+    service = OKFService(root, immutable_bundle=True)
+
+    assert path in service.read_index("COMPANIES")
+    assert heading not in service.read_file(path)
+    hit = service.search("prazoexclusivofinal", "COMPANIES")
+    assert path in hit and "prazoexclusivofinal | 72 horas" in hit
+    assert "section: Prazo e regularização" in hit and len(hit) < 1000
+    assert hit == OKFService(root).search("prazoexclusivofinal", "COMPANIES")
+    assert not service.search_hits("prazoexclusivofinal", preview=True)[1]
+
+    offset = 0
+    recovered = []
+    while True:
+        result = service.read_section(path, "Prazo e regularização", offset=offset)
+        page = result.split("\n\n", 1)[1]
+        assert len(page) <= service.max_chars_per_file
+        fragment, marker, cursor = page.removeprefix(meta + heading + "\n").partition(
+            "\n\nOKF_NEXT_OFFSET: "
+        )
+        recovered.append(fragment)
+        if not marker:
+            break
+        assert int(cursor) == offset + len(fragment) > offset
+        offset = int(cursor)
+    assert "".join(recovered) == body
+    with pytest.raises(ValueError, match="offset"):
+        service.read_section(path, "Prazo e regularização", offset=len(body))
 
 
 def test_cold_index_rejects_symlink_escape(tmp_path, cache):
