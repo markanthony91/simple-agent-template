@@ -26,6 +26,7 @@ from simple_agent.services.session_store import (
 from simple_agent.services.simulator_store import SimulatorStore
 from simple_agent.services.identity_policy import matches, policy_for
 from simple_agent.services.customer_knowledge import customer_knowledge
+from simple_agent.services.payment_quote import usedigi_registered_agreement
 
 
 def _digits(value: str) -> str:
@@ -305,6 +306,8 @@ def _create_agreement(
     )
     if not offer or offer["status"] != "available":
         return {"created": False, "reason": "valid_offer_required"}
+    if usedigi_registered_agreement(state, offer["customer_id"], offer["debt_id"]):
+        return {"created": False, "reason": "agreement_already_registered"}
     if datetime.now(timezone.utc) >= datetime.fromisoformat(offer["expires_at"]):
         return {"created": False, "reason": "offer_expired"}
     try:

@@ -1,4 +1,22 @@
-# Agent Runtime — OKF simulator (0.22.54)
+# Agent Runtime — OKF simulator (0.22.56)
+
+## 0.22.56 — troca de meio de pagamento na UseDigi
+
+Ao responder a uma proposta pedindo outro meio de pagamento, a Sophia
+considera os meios validados pela política para aquela modalidade. Se
+houver apenas o meio já apresentado, a conversa esclarece essa condição
+e mantém a proposta disponível para confirmação.
+
+## 0.22.55 — aceite e reuso de acordos na UseDigi
+
+No escopo 2, o classificador de aceite em linguagem livre recebe a prévia
+validada e a fala anterior da Sophia. Mencionar o mesmo meio de pagamento
+pode fazer parte do aceite. Se a resposta for incerta, a confirmação é
+solicitada usando a mesma prévia e a pergunta do Workflow, quando aplicável.
+
+Na mesma sessão, novas tentativas de simular ou confirmar a dívida após o
+registro devolvem a oferta, o acordo e o pagamento existentes. A checagem
+ocorre na transação que poderia criar o acordo, incluindo chamadas simultâneas.
 
 ## 0.22.54 — busca e leitura de seções em documentos OKF longos
 

@@ -16,6 +16,7 @@ QUOTE_EMAIL_CONFIRMATION = (
     "Recebi seu e-mail. Você confirma a proposta apresentada e autoriza "
     "o envio do resumo para esse endereço?"
 )
+USEDIGI_QUOTE_CONFIRMATION = "Você quer seguir com a proposta nessas condições?"
 
 
 def brl(value: Any) -> str:
@@ -228,7 +229,7 @@ _QUOTE_WITHDRAWAL = re.compile(
     r"|s[oó] (?:quero|queria) (?:consultar|entender|saber (?:de|sobre)) "
     r"(?:(?:o|a) )?(?:(?:meu|minha|esse|essa) )?"
     r"(?:contrato|parcela|pend[eê]ncia|d[ií]vida)"
-    r"|desisti|n[aã]o vou fechar|(?:deixa|deixe) (?:pra|para) l[áa])"
+    r"|desisti|n[aã]o (?:vou|quero) fechar|(?:deixa|deixe) (?:pra|para) l[áa])"
 )
 
 
@@ -293,6 +294,28 @@ def free_text_consent_enabled(runtime, session: dict) -> bool:
     return (scope_id == 2 or fastcollect_web_demo(session)) and portfolio_context(
         runtime
     ) == (scope_id, session.get("portfolio_tenant_id"))
+
+
+def usedigi_registered_agreement(
+    state: dict, customer_id: str | None, debt_id: str | None
+) -> dict | None:
+    if state.get("portfolio_scope_id") != 2:
+        return None
+    offer_dates = {
+        offer.get("offer_id"): offer.get("created_at")
+        for offer in state.get("offers", {}).values()
+    }
+    return min(
+        (
+            agreement
+            for agreement in state.get("agreements", {}).values()
+            if agreement.get("status") not in {"cancelled", "canceled"}
+            and agreement.get("customer_id") in (None, customer_id)
+            and agreement.get("debt_id") in (None, debt_id)
+        ),
+        key=lambda agreement: offer_dates.get(agreement.get("offer_id")) or "9999",
+        default=None,
+    )
 
 
 def negotiation_revision(text: str) -> str:
@@ -678,7 +701,20 @@ def _email_before_reminder(shown, supplied, offer_id: str) -> str:
 def early_quote_email(messages, offer_id: str) -> str:
     history = iter(reversed(messages))
     next((message for message in history if message.type == "human"), None)
-    return _email_before_reminder(next(history, None), next(history, None), offer_id)
+    shown = next(history, None)
+    while shown and shown.type == "ai" and shown.additional_kwargs.get(
+        "payment_quote_confirmation_request"
+    ):
+        if (
+            shown.content != QUOTE_EMAIL_CONFIRMATION
+            or shown.additional_kwargs.get("payment_quote_id") != offer_id
+        ):
+            return ""
+        answer = next(history, None)
+        if answer is None or answer.type != "human":
+            return ""
+        shown = next(history, None)
+    return _email_before_reminder(shown, next(history, None), offer_id)
 
 
 def reply_to_current_quote(
@@ -707,6 +743,14 @@ def reply_to_current_quote(
                 or question is None
                 or question.type != "human"
                 or not asks_to_close_quote(reply_text(question.content))
+            ):
+                return ""
+        elif shown.additional_kwargs.get("payment_quote_confirmation_request"):
+            answer = next(history, None)
+            if (
+                shown.additional_kwargs.get("payment_quote_id") != offer["offer_id"]
+                or answer is None
+                or answer.type != "human"
             ):
                 return ""
         elif shown.content == QUOTE_EMAIL_CONFIRMATION:

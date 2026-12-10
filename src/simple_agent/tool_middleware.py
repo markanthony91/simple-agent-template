@@ -265,6 +265,17 @@ def render_direct_reply(
         return _payment_email_reply(bool(payload.get("sent")))
     if tool_name != "generate_payment_offer":
         return None
+    if payload.get("reason") == "agreement_already_registered":
+        reply = "O acordo desta proposta já foi registrado."
+        if payment_delivery is not None:
+            return f"{reply} {_payment_email_reply(bool(payment_delivery.get('sent')))}"
+        if (
+            invite
+            and not payload.get("summary_sent")
+            and (payload.get("payment") or {}).get("status") == "pending"
+        ):
+            reply += " Se quiser receber o resumo, pode me informar seu e-mail."
+        return reply
     if not payload.get("created") and not payload.get("simulated"):
         if payload.get("reason") in {
             "policy_terms_exceeded",
@@ -547,7 +558,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return self._refresh_cash_preview(runtime, _plain_text(previous.content))
         session = None
         if not action:
-            session = self._record_free_text_acceptance(runtime, scope, messages)
+            session, clarification = self._record_free_text_acceptance(
+                runtime, scope, messages
+            )
+            if clarification is not None:
+                return clarification
             if session is None:
                 return None
         elif natural or decline_quote:
@@ -719,11 +734,15 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             or not session.get("identity_verified")
             or session.get("unbound_session")
             or session.get("agreements")
+            or (
+                scope[0] == 2
+                and pending["offer"].get("snapshot_id") != session.get("snapshot_id")
+            )
         ):
-            return None
+            return None, None
         expires_at = datetime.fromisoformat(pending["offer"]["expires_at"])
         if datetime.now(timezone.utc) >= expires_at:
-            return None
+            return None, None
         user = messages[-1]
         text = payment_quote.reply_to_current_quote(
             messages,
@@ -734,14 +753,68 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             context=runtime.context,
         )
         if not text:
-            return None
+            return None, None
         evidence = payment_quote.acceptance_evidence(pending, user.id, text)
         if pending.get("acceptance_evidence") == evidence:
-            return session
-        if not negotiation_presentation.interprets_explicit_acceptance(
-            runtime.context, text, scope_id=scope[0]
-        ):
-            return None
+            return session, None
+        quote = None
+        method_notice = None
+        if scope[0] == 2:
+            offer = pending["offer"]
+            payment_type = offer["payment_type"]
+            method = pending["method"]
+            quote = {
+                "meio": method,
+                "parcelas": offer["installments"],
+                "total": payment_quote.brl(offer["negotiated_amount"]),
+                "fala_anterior": _plain_text(messages[-2].content).strip(),
+            }
+            selected = (
+                payment_quote.cash_method_choice(text)
+                if payment_type == "cash"
+                else None
+            )
+            requests_other_method = (
+                selected != method
+                if selected
+                else (
+                    negotiation_presentation.OTHER_PAYMENT_METHOD.search(text)
+                    and (
+                        re.search(r"\b(?:pagar|pagamento|quitar)\b", text)
+                        or re.fullmatch(
+                            r"(?:(?:existe|tem|quero|prefiro|pode ser) )?(?:um(?:a)? )?"
+                            + negotiation_presentation.OTHER_PAYMENT_METHOD.pattern
+                            + r"[.!?]?",
+                            text,
+                        )
+                    )
+                )
+            )
+            changes_modality = (
+                r"\b(?:parcel\w*|vezes|\d+\s*x)\b"
+                if payment_type == "cash"
+                else r"\b(?:[àa] vista|de uma vez)\b"
+            )
+            if (
+                requests_other_method
+                and not re.search(changes_modality, text)
+                and not payment_quote.NO_MORE_OFFERS.search(_normalize(text))
+                and (options := payment_options(session, payment_type))
+                and options["payment_type"] == payment_type
+                and options["methods"] == [method]
+            ):
+                method_notice = negotiation_presentation.explain_only_payment_method(
+                    runtime.context, method=method, payment_type=payment_type
+                )
+        intent = (
+            "PENDENTE"
+            if method_notice
+            else negotiation_presentation.classify_quote_reply(
+                runtime.context, text, scope_id=scope[0], quote=quote
+            )
+        )
+        if intent != "ACEITE" and not (intent == "PENDENTE" and quote):
+            return None, None
         with sessions.transaction(key) as current:
             if (
                 not payment_quote.free_text_consent_enabled(runtime, current)
@@ -749,16 +822,44 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 or current.get("unbound_session")
                 or current.get("agreements")
                 or current.get("pending_payment_quote") != pending
+                or (
+                    scope[0] == 2
+                    and pending["offer"].get("snapshot_id") != current.get("snapshot_id")
+                )
                 or datetime.now(timezone.utc) >= expires_at
             ):
-                return None
+                return None, None
+            if intent == "PENDENTE":
+                question = quote["fala_anterior"].rsplit("\n", 1)[-1].strip()
+                if method_notice:
+                    question = re.split(r"(?<=[.!?])\s+", question)[-1]
+                if not (
+                    len(question) <= 120
+                    and question.endswith("?")
+                    and not re.search(r"\d|R\$|@", question)
+                ):
+                    question = payment_quote.USEDIGI_QUOTE_CONFIRMATION
+                if method_notice:
+                    if question == payment_quote.QUOTE_EMAIL_CONFIRMATION or (
+                        set(re.findall(r"\b(?:pix|boleto)\b", question.casefold()))
+                        - {method}
+                    ):
+                        question = payment_quote.USEDIGI_QUOTE_CONFIRMATION
+                    question = f"{method_notice} {question}"
+                return None, self._modality_message(
+                    question,
+                    {
+                        "payment_quote_id": evidence["offer_id"],
+                        "payment_quote_confirmation_request": True,
+                    },
+                )
             current["pending_payment_quote"]["acceptance_evidence"] = evidence
             logger.info(
                 "QUOTE_CONSENT hostname=%s scope=%s status=accepted",
                 socket.gethostname(),
                 scope[0],
             )
-            return current
+            return current, None
 
     def _payment_modality(self, runtime, text, metadata, messages):
         scope = portfolio_context(runtime)
@@ -1347,7 +1448,14 @@ def _payment_email_enabled(runtime) -> bool:
 def _send_accepted_quote_email(runtime, key, session, payload, messages, human):
     if (
         not isinstance(payload, dict)
-        or not payload.get("created")
+        or not (
+            payload.get("created")
+            or (
+                payload.get("reason") == "agreement_already_registered"
+                and (payload.get("payment") or {}).get("status") == "pending"
+                and not payload.get("summary_sent")
+            )
+        )
         or session.get("portfolio_scope_id") != 2
         or not payment_quote.free_text_consent_enabled(runtime, session)
         or not human
@@ -1517,7 +1625,10 @@ class DirectReplyMiddleware(AgentMiddleware):
                         if style:
                             quote_metadata["negotiation_style"] = style
                 session = {**session, "offers": {offer["offer_id"]: offer}}
-            elif payload.get("created"):
+            elif (
+                payload.get("created")
+                or payload.get("reason") == "agreement_already_registered"
+            ):
                 quote_metadata["payment_agreement_created"] = True
             elif payload.get("fastcollect_entry_terms") and not declines:
                 quote_metadata["fastcollect_entry_terms"] = payload[
