@@ -176,7 +176,10 @@ def classify_quote_reply(
     filtered = text
     if quote:
         methods = set(re.findall(r"\b(?:pix|boleto)\b", text))
-        if methods - {quote["meio"]}:
+        if methods - {quote["meio"]} or re.search(
+            r"\b(?:outro meio|outro m[eé]todo de pagamento|outra forma de pagamento)\b",
+            text,
+        ):
             return None
         filtered = re.sub(r"\b(?:pix|boleto)\b", "", text)
         if methods and not filtered.strip(" .!,"):

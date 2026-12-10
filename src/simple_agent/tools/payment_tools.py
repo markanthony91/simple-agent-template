@@ -35,6 +35,7 @@ from simple_agent.services.payment_quote import (
     free_text_consent_enabled,
     remember_cash_negotiation,
     usedigi_quote_block_reason,
+    usedigi_registered_agreement,
 )
 from simple_agent.services.payment_policy import (
     validate_requested_payment_policy,
@@ -43,6 +44,7 @@ from simple_agent.services.payment_policy import (
 from simple_agent.services.session_store import (
     SessionStore,
     latest_user_message,
+    portfolio_context,
     thread_id,
 )
 from simple_agent.tools.collection_tools import _create_agreement, _generate_offer
@@ -69,6 +71,40 @@ def _agreement(state: dict, agreement_id: str) -> dict | None:
         ),
         None,
     )
+
+
+def _usedigi_agreement_reply(state: dict, agreement: dict) -> dict:
+    offer = next(
+        (
+            item
+            for item in state["offers"].values()
+            if item["offer_id"] == agreement.get("offer_id")
+        ),
+        None,
+    )
+    payment = next(
+        (
+            item
+            for item in state["payments"].values()
+            if item["agreement_id"] == agreement.get("agreement_id")
+            and item["installment_number"] == 1
+        ),
+        None,
+    )
+    return {
+        "created": False,
+        "reason": "agreement_already_registered",
+        "agreement": agreement,
+        "offer": offer,
+        "payment": _public(payment) if payment else None,
+        "summary_sent": bool(
+            payment
+            and any(
+                delivery.get("payment_id") == payment["payment_id"] and delivery.get("sent")
+                for delivery in state["deliveries"].values()
+            )
+        ),
+    }
 
 
 def _create_payment(
@@ -136,22 +172,22 @@ def generate_payment_offer(
     A simulation returns simulated=true and cannot issue a payment code. Only
     after the customer explicitly confirms the displayed quote, call again with
     the same terms. Only created=true confirms an agreement and dummy payment.
+    agreement_already_registered returns the existing agreement and payment.
     """
+    invalid = None
     if payment_type == "installment" and installments is None:
-        return _json(
-            {
-                "created": False,
-                "reason": "offer_terms_missing",
-                "missing_fields": ["installments"],
-            }
-        )
+        invalid = {
+            "created": False,
+            "reason": "offer_terms_missing",
+            "missing_fields": ["installments"],
+        }
     installments = 1 if installments is None else installments
     if (
         type(installments) is not int
         or installments < 1
         or (payment_type == "cash" and installments != 1)
     ):
-        return _json({"created": False, "reason": "invalid_payment_terms"})
+        invalid = {"created": False, "reason": "invalid_payment_terms"}
     try:
         with (
             policy_document_scope(),
@@ -159,6 +195,24 @@ def generate_payment_offer(
                 thread_id(runtime), persist_payments=True
             ) as state,
         ):
+            if state.get("portfolio_scope_id") == 2 and state.get("identity_verified"):
+                fixture = state["fixture"]
+                agreement = usedigi_registered_agreement(
+                    state,
+                    fixture.get("customer_id"),
+                    fixture.get("debt", {}).get("debt_id"),
+                )
+                if agreement:
+                    scope = portfolio_context(runtime)
+                    if state.get("unbound_session") or (
+                        scope and scope != (2, state.get("portfolio_tenant_id"))
+                    ):
+                        return _json(
+                            {"created": False, "reason": "payment_session_mismatch"}
+                        )
+                    return _json(_usedigi_agreement_reply(state, agreement))
+            if invalid:
+                return _json(invalid)
             if state.get("portfolio_scope_id") == 2 and (
                 blocked := usedigi_quote_block_reason(runtime.state.get("messages", []))
             ):

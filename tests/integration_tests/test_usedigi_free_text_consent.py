@@ -5,8 +5,9 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
+from simple_agent import tool_middleware
 from simple_agent.services import negotiation_presentation, payment_quote
 from simple_agent.services.session_store import SessionStore
 from simple_agent.tools import payment_tools
@@ -289,6 +290,7 @@ def test_usedigi_classifies_reply_with_displayed_terms(
             "revision",
         ),
         ("Bora fechar no PIX", {}, "revision"),
+        ("Mudei de ideia, quero pagar pelo outro meio", {}, "revision"),
         ("Isso é um acordo?", {}, "question"),
         ("Não quero fechar", {}, "withdrawal"),
     ],
@@ -598,6 +600,96 @@ def test_fastcollect_free_text_can_replay_only_the_same_agreement(isolated):
     session = SessionStore().read(KEY)
     assert len(session["agreements"]) == len(session["payments"]) == 1
     assert not session["deliveries"]
+
+
+def test_usedigi_repeated_acceptance_keeps_registered_agreement(isolated, monkeypatch):
+    classify = Mock(return_value="ACEITE")
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    terms = {"payment_type": "installment", "method": "boleto", "installments": 4}
+    _, turn = conversation(
+        payment_runtime(isolated, extended_installments=True),
+        quote_request("original", **terms),
+        quote_request("reopen", **terms),
+        quote_request("change-to-pix"),
+        guard=True,
+        context={"portfolio_context": {"scope_id": 2, "tenant_id": TENANT}},
+    )
+    turn("Posso dividir em quatro pagamentos no boleto?")
+    first = json.loads(turn("Essa opção funciona pra mim")[-2].content)
+    before = SessionStore().read(KEY)
+    assert first["created"]
+
+    for answer in ("Essa opção funciona pra mim", "Quero mudar para PIX"):
+        messages = turn(answer)
+        replay = json.loads(messages[-2].content)
+        assert not replay["created"] and "simulated" not in replay
+        assert replay["reason"] == "agreement_already_registered"
+        assert replay["offer"] == before["offers"][first["offer"]["offer_id"]]
+        assert replay["agreement"] == first["agreement"]
+        assert replay["payment"] == first["payment"]
+        assert not messages[-1].additional_kwargs.get("payment_quote_id")
+        assert messages[-1].additional_kwargs["payment_agreement_created"]
+        assert "já foi registrado" in messages[-1].content
+
+    assert SessionStore().read(KEY) == before
+    classify.assert_called_once()
+
+
+@pytest.mark.parametrize("status", ["created", "payment_pending", "settled"])
+def test_usedigi_existing_agreement_blocks_a_new_quote_without_legacy_preview(
+    isolated, status
+):
+    runtime = payment_runtime(isolated)
+    runtime.context["portfolio_context"] = {"scope_id": 2, "tenant_id": TENANT}
+    with SessionStore().transaction(KEY) as session:
+        session["agreements"]["old-offer"] = {
+            "agreement_id": "old-agreement",
+            "offer_id": "old-offer",
+            "status": status,
+        }
+    result = call(
+        generate_payment_offer, runtime, **{**PIX, "payment_type": "installment"}
+    )
+    assert result["reason"] == "agreement_already_registered"
+    assert result["agreement"]["agreement_id"] == "old-agreement"
+    assert result["offer"] is result["payment"] is None
+    assert "pending_payment_quote" not in SessionStore().read(KEY)
+
+
+def test_usedigi_retries_authorized_email_after_agreement_was_persisted(
+    isolated, monkeypatch
+):
+    runtime = payment_runtime(isolated)
+    runtime.context["portfolio_context"] = {"scope_id": 2, "tenant_id": TENANT}
+    quote = call(generate_payment_offer, runtime, **PIX)
+    reply_to_quote(runtime, quote, "Sim")
+    address = "teste@example.test"
+    messages = runtime.state["messages"]
+    messages[-1:-1] = [
+        HumanMessage(content=address),
+        AIMessage(
+            content=payment_quote.QUOTE_EMAIL_CONFIRMATION,
+            additional_kwargs={"payment_quote_id": quote["offer"]["offer_id"]},
+        ),
+    ]
+    first = call(generate_payment_offer, runtime, **PIX)
+    assert first["created"]
+    replay = call(generate_payment_offer, runtime, **PIX)
+    assert replay["reason"] == "agreement_already_registered"
+    dispatch = Mock(return_value={"sent": True})
+    monkeypatch.setattr(tool_middleware, "send_payment_instruction_for_session", dispatch)
+    state = SessionStore().read(KEY)
+    assert not state["deliveries"]
+    assert tool_middleware._send_accepted_quote_email(
+        runtime, KEY, state, replay, messages, messages[-1]
+    ) == {"sent": True}
+    dispatch.assert_called_once_with(KEY, first["payment"]["payment_id"], address, address)
+
+    messages.append(HumanMessage(content="Sim", id="new-acceptance"))
+    assert tool_middleware._send_accepted_quote_email(
+        runtime, KEY, state, replay, messages, messages[-1]
+    ) is None
+    dispatch.assert_called_once()
 
 
 @pytest.mark.parametrize(

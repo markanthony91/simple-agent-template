@@ -296,6 +296,28 @@ def free_text_consent_enabled(runtime, session: dict) -> bool:
     ) == (scope_id, session.get("portfolio_tenant_id"))
 
 
+def usedigi_registered_agreement(
+    state: dict, customer_id: str | None, debt_id: str | None
+) -> dict | None:
+    if state.get("portfolio_scope_id") != 2:
+        return None
+    offer_dates = {
+        offer.get("offer_id"): offer.get("created_at")
+        for offer in state.get("offers", {}).values()
+    }
+    return min(
+        (
+            agreement
+            for agreement in state.get("agreements", {}).values()
+            if agreement.get("status") not in {"cancelled", "canceled"}
+            and agreement.get("customer_id") in (None, customer_id)
+            and agreement.get("debt_id") in (None, debt_id)
+        ),
+        key=lambda agreement: offer_dates.get(agreement.get("offer_id")) or "9999",
+        default=None,
+    )
+
+
 def negotiation_revision(text: str) -> str:
     return re.sub(r"^(?:mudei de ideia|na verdade|pensando melhor)[, ]+", "", text)
 

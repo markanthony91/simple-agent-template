@@ -265,6 +265,17 @@ def render_direct_reply(
         return _payment_email_reply(bool(payload.get("sent")))
     if tool_name != "generate_payment_offer":
         return None
+    if payload.get("reason") == "agreement_already_registered":
+        reply = "O acordo desta proposta já foi registrado."
+        if payment_delivery is not None:
+            return f"{reply} {_payment_email_reply(bool(payment_delivery.get('sent')))}"
+        if (
+            invite
+            and not payload.get("summary_sent")
+            and (payload.get("payment") or {}).get("status") == "pending"
+        ):
+            reply += " Se quiser receber o resumo, pode me informar seu e-mail."
+        return reply
     if not payload.get("created") and not payload.get("simulated"):
         if payload.get("reason") in {
             "policy_terms_exceeded",
@@ -1384,7 +1395,14 @@ def _payment_email_enabled(runtime) -> bool:
 def _send_accepted_quote_email(runtime, key, session, payload, messages, human):
     if (
         not isinstance(payload, dict)
-        or not payload.get("created")
+        or not (
+            payload.get("created")
+            or (
+                payload.get("reason") == "agreement_already_registered"
+                and (payload.get("payment") or {}).get("status") == "pending"
+                and not payload.get("summary_sent")
+            )
+        )
         or session.get("portfolio_scope_id") != 2
         or not payment_quote.free_text_consent_enabled(runtime, session)
         or not human
@@ -1554,7 +1572,10 @@ class DirectReplyMiddleware(AgentMiddleware):
                         if style:
                             quote_metadata["negotiation_style"] = style
                 session = {**session, "offers": {offer["offer_id"]: offer}}
-            elif payload.get("created"):
+            elif (
+                payload.get("created")
+                or payload.get("reason") == "agreement_already_registered"
+            ):
                 quote_metadata["payment_agreement_created"] = True
             elif payload.get("fastcollect_entry_terms") and not declines:
                 quote_metadata["fastcollect_entry_terms"] = payload[

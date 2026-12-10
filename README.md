@@ -1,11 +1,15 @@
-# Agent Runtime — OKF simulator (0.22.54)
+# Agent Runtime — OKF simulator (0.22.55)
 
-## Em desenvolvimento — aceite de propostas na UseDigi
+## 0.22.55 — aceite e reuso de acordos na UseDigi
 
 No escopo 2, o classificador de aceite em linguagem livre recebe a prévia
 validada e a fala anterior da Sophia. Mencionar o mesmo meio de pagamento
 pode fazer parte do aceite. Se a resposta for incerta, a confirmação é
 solicitada usando a mesma prévia e a pergunta do Workflow, quando aplicável.
+
+Na mesma sessão, novas tentativas de simular ou confirmar a dívida após o
+registro devolvem a oferta, o acordo e o pagamento existentes. A checagem
+ocorre na transação que poderia criar o acordo, incluindo chamadas simultâneas.
 
 ## 0.22.54 — busca e leitura de seções em documentos OKF longos
 
