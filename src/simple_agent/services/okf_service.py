@@ -244,7 +244,7 @@ class OKFService(IndexNavigation):
         if not overrides:
             return None
         value = overrides.get(self._relative(relative_path))
-        return value[: self.max_chars_per_file] if isinstance(value, str) else None
+        return value if isinstance(value, str) else None
 
     def list_files(
         self,
@@ -273,13 +273,21 @@ class OKFService(IndexNavigation):
         overrides: dict[str, str] | None = None,
         active_files: set[str] | None = None,
     ) -> str:
+        prefix, gap, content = self.read_source(
+            relative_path, overrides, active_files
+        ).partition("\n\n")
+        return prefix + gap + content[: self.max_chars_per_file]
+
+    def read_source(
+        self,
+        relative_path: str,
+        overrides: dict[str, str] | None = None,
+        active_files: set[str] | None = None,
+    ) -> str:
         relative = self._ensure_active(relative_path, active_files)
-        overridden = self._override(relative, overrides)
-        if overridden is not None:
-            return f"OKF_CANONICAL_PATH: {relative}\n\n{overridden}"
-        content = self._safe_path(relative).read_text(encoding="utf-8")[
-            : self.max_chars_per_file
-        ]
+        content = self._override(relative, overrides)
+        if content is None:
+            content = self._safe_path(relative).read_text(encoding="utf-8")
         return f"OKF_CANONICAL_PATH: {relative}\n\n{content}"
 
     def validate_edit(self, relative_path: str, content: str) -> str:
@@ -316,6 +324,8 @@ class OKFService(IndexNavigation):
         scope: str = "",
         overrides: dict[str, str] | None = None,
         active_files: set[str] | None = None,
+        *,
+        preview: bool = False,
     ) -> tuple[str, list[tuple[int, int, str, str]]]:
         query_tokens = self._search_tokens(query)
         if not query_tokens:
@@ -331,12 +341,12 @@ class OKFService(IndexNavigation):
 
         index = None
         if self.immutable_bundle and overrides is None and active_files is None:
-            index = SEARCH_INDEX_CACHE.get(self)
+            index = SEARCH_INDEX_CACHE.get(self, preview=preview)
         documents = (
             index.candidates(query_tokens, cleaned_scope)
             if index is not None
             else self._search_documents(
-                query_tokens, cleaned_scope, overrides, active_files
+                query_tokens, cleaned_scope, overrides, active_files, preview
             )
         )
         ranked: list[tuple[int, int, str, str]] = []
@@ -345,16 +355,35 @@ class OKFService(IndexNavigation):
                 document_score = len(query_tokens & tokens)
                 if not document_score:
                     continue
-                number, line, line_tokens = max(
+                number, line, line_tokens, heading = max(
                     lines, key=lambda row: len(query_tokens & row[2])
                 )
                 best_line_score = len(query_tokens & line_tokens)
+                if len(line) > 600:
+                    first_match = next(
+                        (
+                            word
+                            for word in re.finditer(r"\w+", line)
+                            if query_tokens & self._search_tokens(word[0])
+                        ),
+                        None,
+                    )
+                    start = max(0, first_match.start() - 200) if first_match else 0
+                    end = start + 600
+                    line = (
+                        ("…" if start else "")
+                        + line[start:end]
+                        + ("…" if end < len(line) else "")
+                    )
                 best_line = f"{relative}:{number}: {line}"
+                if heading and best_line_score:
+                    best_line += f" (section: {heading[:200]})"
                 ranked.append((document_score, best_line_score, relative, best_line))
         ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
         return cleaned_scope, ranked[: self.max_results]
 
-    def _search_documents(self, query_tokens, scope, overrides, active_files):
+    def _search_documents(self, query_tokens, scope, overrides, active_files, preview):
+        read = self.read_file if preview else self.read_source
         for relative in self.list_files(overrides, active_files).splitlines():
             if (
                 not relative.endswith(".md")
@@ -363,12 +392,19 @@ class OKFService(IndexNavigation):
             ):
                 continue
             try:
-                content = self.read_file(relative, overrides, active_files)
+                content = read(relative, overrides, active_files)
             except FileNotFoundError:
                 continue
             yield (
                 relative,
-                prepare_document(relative, content, self._search_tokens, query_tokens),
+                prepare_document(
+                    relative,
+                    content,
+                    self._search_tokens,
+                    query_tokens,
+                    include_headings=len(content.partition("\n\n")[2])
+                    > self.max_chars_per_file,
+                ),
             )
 
     def read_section(
@@ -377,6 +413,8 @@ class OKFService(IndexNavigation):
         heading: str,
         overrides: dict[str, str] | None = None,
         active_files: set[str] | None = None,
+        *,
+        offset: int = 0,
     ) -> str:
         """Read a section by exact heading only. Fuzzy resolution removed.
 
@@ -384,7 +422,7 @@ class OKFService(IndexNavigation):
         and instruct the agent to retry with one exact heading.
         """
         canonical = self.canonical_path(relative_path)
-        content = self.read_file(canonical, overrides, active_files)
+        content = self.read_source(canonical, overrides, active_files)
 
         # Normalize target for exact comparison
         target = self._normalize(heading)
@@ -397,15 +435,16 @@ class OKFService(IndexNavigation):
         # EXACT MATCH ONLY: strict heading resolution
         start = None
         start_level = None
-        resolved = None
         for index, title, level in headings:
             if self._normalize(title) == target:
-                start, start_level, resolved = index, level, title
+                start, start_level = index, level
                 break
 
         # No fuzzy fallback; report available headings and require exact retry
         if start is None:
             available = ", ".join(f'"{title}"' for _, title, _ in headings) or "none"
+            if len(available) > self.max_chars_per_file:
+                available = available[: self.max_chars_per_file - 1] + "…"
             return (
                 f"OKF_CANONICAL_PATH: {canonical}\n\n"
                 f"Section '{heading}' not found (no fuzzy match). Available headings in {canonical}: {available}. "
@@ -413,7 +452,7 @@ class OKFService(IndexNavigation):
             )
 
         # Extract section content
-        collected = [lines[start]]
+        collected = []
         for line in lines[start + 1 :]:
             match = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
             if match and len(match.group(1)) <= start_level:
@@ -425,10 +464,21 @@ class OKFService(IndexNavigation):
         metadata = ""
         if document.startswith("---\n") and "\n---" in document[4:]:
             metadata = document[: document.index("\n---", 4) + 4] + "\n\n"
-        result = (metadata + "\n".join(collected))[: self.max_chars_per_file]
         prefix = f"OKF_CANONICAL_PATH: {canonical}\n\n"
-
-        # Return with resolved heading note
-        if resolved and self._normalize(resolved) != target:
-            return f"{prefix}Resolved heading '{heading}' to '{resolved}'.\n\n{result}"
-        return f"{prefix}{result}"
+        section = "\n".join(collected)
+        if offset < 0 or (offset and offset >= len(section)):
+            raise ValueError("Invalid OKF section offset")
+        header = metadata + lines[start]
+        if not section:
+            return prefix + header[: self.max_chars_per_file]
+        header += "\n"
+        remaining = section[offset:]
+        budget = self.max_chars_per_file - len(header)
+        if len(remaining) <= budget:
+            return prefix + header + remaining
+        # Reserve room for a forward cursor while repeating the heading and metadata.
+        marker = "\n\nOKF_NEXT_OFFSET: "
+        page_size = budget - len(marker) - len(str(len(section)))
+        if page_size <= 0:
+            return prefix + (header + remaining)[: self.max_chars_per_file]
+        return f"{prefix}{header}{remaining[:page_size]}{marker}{offset + page_size}"

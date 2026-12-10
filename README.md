@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.22.53)
+# Agent Runtime — OKF simulator (0.22.54)
+
+## 0.22.54 — busca e leitura de seções em documentos OKF longos
+
+`okf_search` consulta o conteúdo completo da versão fixada na sessão e devolve
+trechos curtos com o caminho. Em documentos longos, inclui a seção quando
+identificável. `okf_read_section` localiza o título no documento inteiro e mantém
+a resposta limitada. Se houver `OKF_NEXT_OFFSET`, repita a chamada com o mesmo
+caminho e título e use esse valor no argumento opcional `offset`.
 
 ## 0.22.53 — resposta sobre parcelamento indisponível na UseDigi
 

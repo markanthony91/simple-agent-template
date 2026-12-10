@@ -1,6 +1,7 @@
 """Bounded process-local lexical indexes for immutable published OKF bundles."""
 
 from collections import OrderedDict
+import re
 from threading import Lock
 from sys import getsizeof
 from pathlib import Path
@@ -8,18 +9,21 @@ from pathlib import Path
 from simple_agent.tool_timing import count_event, timed_phase
 
 
-def prepare_document(path, content, tokenize, query_tokens=None):
+def prepare_document(
+    path, content, tokenize, query_tokens=None, *, include_headings=False
+):
     tokens = tokenize(f"{path}\n{content}")
     if query_tokens is not None and not (query_tokens & tokens):
         return tokens, ()
-    return (
-        tokens,
-        tuple(
-            (number, line.strip(), tokenize(line))
-            for number, line in enumerate(content.splitlines(), 1)
-            if not line.startswith("OKF_CANONICAL_PATH:")
-        ),
-    )
+    heading = None
+    lines = []
+    for number, line in enumerate(content.splitlines(), 1):
+        if line.startswith("OKF_CANONICAL_PATH:"):
+            continue
+        if include_headings and (match := re.match(r"^#{1,6}\s+(.+?)\s*$", line)):
+            heading = match[1]
+        lines.append((number, line.strip(), tokenize(line), heading))
+    return tokens, tuple(lines)
 
 
 def retained_size(value, seen=None):
@@ -39,10 +43,11 @@ def retained_size(value, seen=None):
 
 
 class SearchIndex:
-    def __init__(self, service, byte_limit):
+    def __init__(self, service, byte_limit, *, preview=False):
         self.documents = {}
         self.postings = {}
         source_chars = 0
+        read = service.read_file if preview else service.read_source
         for path in service.list_files().splitlines():
             if (
                 not path.endswith(".md")
@@ -50,7 +55,7 @@ class SearchIndex:
             ):
                 continue
             try:
-                content = service.read_file(path)
+                content = read(path)
             except FileNotFoundError:
                 continue
             source_chars += len(content)
@@ -58,7 +63,13 @@ class SearchIndex:
             # continue through the unchanged filesystem search.
             if source_chars > 2_000_000 or len(self.documents) >= 2000:
                 raise OverflowError("search_index_source_limit")
-            document = prepare_document(path, content, service._search_tokens)
+            document = prepare_document(
+                path,
+                content,
+                service._search_tokens,
+                include_headings=len(content.partition("\n\n")[2])
+                > service.max_chars_per_file,
+            )
             self.documents[path] = document
             for token in document[0]:
                 self.postings.setdefault(token, set()).add(path)
@@ -84,9 +95,9 @@ class SearchIndexCache:
         self.size = 0
         self.lock = Lock()
 
-    def get(self, service):
+    def get(self, service, *, preview=False):
         # The absolute root includes the storage domain and immutable bundle ID.
-        key = (str(service.root), service.max_chars_per_file)
+        key = (str(service.root), service.max_chars_per_file, preview)
         with timed_phase("okf_cache_wait"):
             self.lock.acquire()
         try:
@@ -102,7 +113,7 @@ class SearchIndexCache:
             # run outside this lock. Use per-bundle builds if measured contention warrants it.
             with timed_phase("okf_index_build"):
                 try:
-                    index = SearchIndex(service, self.max_bytes)
+                    index = SearchIndex(service, self.max_bytes, preview=preview)
                 except OverflowError:
                     index = None
                     count_event("okf_cache_bypass")

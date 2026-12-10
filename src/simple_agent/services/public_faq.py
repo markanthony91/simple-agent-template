@@ -69,7 +69,7 @@ def public_faq_reads(messages, session, enabled):
         today = datetime.now(timezone.utc).date()
         docs = []
         for root in roots:
-            _, hits = service.search_hits(question, root)
+            _, hits = service.search_hits(question, root, preview=True)
             for score, _, path, _ in hits[:3]:
                 path = service.canonical_path(path)
                 if score < 2 or not path.startswith(root + "/"):
