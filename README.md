@@ -1,5 +1,12 @@
 # Agent Runtime — OKF simulator (0.22.54)
 
+## Em desenvolvimento — aceite de propostas na UseDigi
+
+No escopo 2, o classificador de aceite em linguagem livre recebe a prévia
+validada e a fala anterior da Sophia. Mencionar o mesmo meio de pagamento
+pode fazer parte do aceite. Se a resposta for incerta, a confirmação é
+solicitada usando a mesma prévia e a pergunta do Workflow, quando aplicável.
+
 ## 0.22.54 — busca e leitura de seções em documentos OKF longos
 
 `okf_search` consulta o conteúdo completo da versão fixada na sessão e devolve

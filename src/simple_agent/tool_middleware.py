@@ -547,7 +547,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             return self._refresh_cash_preview(runtime, _plain_text(previous.content))
         session = None
         if not action:
-            session = self._record_free_text_acceptance(runtime, scope, messages)
+            session, clarification = self._record_free_text_acceptance(
+                runtime, scope, messages
+            )
+            if clarification is not None:
+                return clarification
             if session is None:
                 return None
         elif natural or decline_quote:
@@ -719,11 +723,15 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             or not session.get("identity_verified")
             or session.get("unbound_session")
             or session.get("agreements")
+            or (
+                scope[0] == 2
+                and pending["offer"].get("snapshot_id") != session.get("snapshot_id")
+            )
         ):
-            return None
+            return None, None
         expires_at = datetime.fromisoformat(pending["offer"]["expires_at"])
         if datetime.now(timezone.utc) >= expires_at:
-            return None
+            return None, None
         user = messages[-1]
         text = payment_quote.reply_to_current_quote(
             messages,
@@ -734,14 +742,24 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             context=runtime.context,
         )
         if not text:
-            return None
+            return None, None
         evidence = payment_quote.acceptance_evidence(pending, user.id, text)
         if pending.get("acceptance_evidence") == evidence:
-            return session
-        if not negotiation_presentation.interprets_explicit_acceptance(
-            runtime.context, text, scope_id=scope[0]
-        ):
-            return None
+            return session, None
+        quote = None
+        if scope[0] == 2:
+            offer = pending["offer"]
+            quote = {
+                "meio": pending["method"],
+                "parcelas": offer["installments"],
+                "total": payment_quote.brl(offer["negotiated_amount"]),
+                "fala_anterior": _plain_text(messages[-2].content).strip(),
+            }
+        intent = negotiation_presentation.classify_quote_reply(
+            runtime.context, text, scope_id=scope[0], quote=quote
+        )
+        if intent != "ACEITE" and not (intent == "PENDENTE" and quote):
+            return None, None
         with sessions.transaction(key) as current:
             if (
                 not payment_quote.free_text_consent_enabled(runtime, current)
@@ -749,16 +767,35 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 or current.get("unbound_session")
                 or current.get("agreements")
                 or current.get("pending_payment_quote") != pending
+                or (
+                    scope[0] == 2
+                    and pending["offer"].get("snapshot_id") != current.get("snapshot_id")
+                )
                 or datetime.now(timezone.utc) >= expires_at
             ):
-                return None
+                return None, None
+            if intent == "PENDENTE":
+                question = quote["fala_anterior"].rsplit("\n", 1)[-1].strip()
+                if not (
+                    len(question) <= 120
+                    and question.endswith("?")
+                    and not re.search(r"\d|R\$|@", question)
+                ):
+                    question = payment_quote.USEDIGI_QUOTE_CONFIRMATION
+                return None, self._modality_message(
+                    question,
+                    {
+                        "payment_quote_id": evidence["offer_id"],
+                        "payment_quote_confirmation_request": True,
+                    },
+                )
             current["pending_payment_quote"]["acceptance_evidence"] = evidence
             logger.info(
                 "QUOTE_CONSENT hostname=%s scope=%s status=accepted",
                 socket.gethostname(),
                 scope[0],
             )
-            return current
+            return current, None
 
     def _payment_modality(self, runtime, text, metadata, messages):
         scope = portfolio_context(runtime)

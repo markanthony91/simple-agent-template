@@ -13,6 +13,7 @@ from simple_agent.tools import payment_tools
 from simple_agent.tools.payment_tools import generate_payment_offer
 from tests.support.payment_consent import reply_to_quote
 from tests.unit_tests.test_collection_identity_gates import call
+from tests.unit_tests.test_modality_policy_contract import prepare
 from tests.unit_tests.test_offer_scenarios import prepared
 from tests.unit_tests.test_pilot_journeys import PATH, assert_no_financial_action
 from .test_mixed_portfolio_graph_journeys import say
@@ -24,8 +25,12 @@ TENANT = "synthetic"
 PIX = {"policy_path": PATH, "payment_type": "cash", "method": "pix"}
 
 
-def payment_runtime(isolated, scope=2):
-    runtime = prepared(isolated, KEY)
+def payment_runtime(isolated, scope=2, *, extended_installments=False):
+    runtime = (
+        prepare(isolated, KEY, amount="1250.00")[0]
+        if extended_installments
+        else prepared(isolated, KEY)
+    )
     with SessionStore().transaction(KEY) as session:
         session.update(
             portfolio_scope_id=scope,
@@ -183,7 +188,13 @@ def test_accepts_explicit_free_text_without_another_chat_model_turn(
     assert result["offer"]["offer_id"] == quote["offer"]["offer_id"]
     assert model.calls == 1
     classify.assert_called_once()
-    assert classify.call_args.args[2] == {"resposta": answer.casefold()}
+    data = classify.call_args.args[2]
+    assert data["resposta"] == answer.casefold()
+    if scope == 2:
+        assert data["proposta_exibida"]["meio"] == "pix"
+        assert data["proposta_exibida"]["parcelas"] == 1
+    else:
+        assert data == {"resposta": answer.casefold()}
     session = SessionStore().read(KEY)
     assert [len(session[k]) for k in ("agreements", "payments", "deliveries")] == [
         1,
@@ -204,6 +215,170 @@ def test_usedigi_guard_keeps_valid_free_text_acceptance(isolated, monkeypatch):
     assert result["offer"]["offer_id"] == quote["offer"]["offer_id"]
     assert "informe o e-mail" in messages[-1].content
     classify.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "answer,method",
+    [
+        ("Essa opção funciona pra mim", "boleto"),
+        ("Pode fechar no boleto", "boleto"),
+        ("Certo, bora fechar no PIX", "pix"),
+    ],
+)
+def test_usedigi_classifies_reply_with_displayed_terms(
+    isolated, monkeypatch, answer, method
+):
+    classify = Mock(return_value="ACEITE")
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    model, turn = conversation(
+        payment_runtime(isolated, extended_installments=True),
+        quote_request(
+            "installment", payment_type="installment", method="boleto", installments=4
+        ),
+        *([quote_request("cash-revision")] if method == "pix" else []),
+        guard=True,
+        context={
+            "portfolio_context": {"scope_id": 2, "tenant_id": TENANT},
+            "active_workflow": (
+                "```installment-quote\n{{installment_terms}}. Total de {{total_amount}}.\n"
+                "Pode ficar com essa condição?\n```\n"
+                "```cash-quote\n{{payment_method}} à vista, total de {{total_amount}}.\n"
+                "Podemos fechar assim?\n```"
+            ),
+        },
+    )
+    shown = turn("Quero simular boleto em quatro vezes.")
+    if method == "pix":
+        shown = turn("Mude para PIX à vista.")
+    assert_no_financial_action(KEY)
+    expected = json.loads(shown[-2].content)
+    assert (
+        expected["simulated"]
+        and not expected["created"]
+        and expected["method"] == method
+    )
+    count = 1 if method == "pix" else 4
+    assert expected["offer"]["installments"] == count
+    classify.assert_not_called()
+
+    final = turn(answer)
+    result = json.loads(final[-2].content)
+    assert result["created"] and result["payment"]["method"] == method
+    assert result["offer"]["installments"] == count
+    assert result["offer"]["offer_id"] == expected["offer"]["offer_id"]
+    assert "informe o e-mail" in final[-1].content
+    assert model.calls == (2 if method == "pix" else 1)
+    classify.assert_called_once()
+    assert classify.call_args.args[2] == {
+        "resposta": answer.casefold(),
+        "proposta_exibida": {
+            "meio": method,
+            "parcelas": count,
+            "total": payment_quote.brl(expected["offer"]["negotiated_amount"]),
+            "fala_anterior": shown[-1].content,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "answer,terms,kind",
+    [
+        (
+            "Fecho se for em 5x",
+            {"payment_type": "installment", "method": "boleto", "installments": 5},
+            "revision",
+        ),
+        ("Bora fechar no PIX", {}, "revision"),
+        ("Isso é um acordo?", {}, "question"),
+        ("Não quero fechar", {}, "withdrawal"),
+    ],
+)
+def test_usedigi_changes_questions_and_refusals_do_not_close(
+    isolated, monkeypatch, answer, terms, kind
+):
+    classify = Mock(return_value="ACEITE")
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    model, turn = conversation(
+        payment_runtime(isolated, extended_installments=True),
+        quote_request(
+            "installment", payment_type="installment", method="boleto", installments=4
+        ),
+        quote_request("revision", **terms) if kind == "revision" else say("Entendi."),
+        context={"portfolio_context": {"scope_id": 2, "tenant_id": TENANT}},
+    )
+    before = turn("Quero simular boleto em quatro vezes.")
+    quote = json.loads(before[-2].content)
+    assert quote["offer"]["installments"] == 4
+    final = turn(answer)
+    open_quote = SessionStore().read(KEY).get("pending_payment_quote")
+    if kind == "revision":
+        revised = json.loads(final[-2].content)
+        assert revised["simulated"] and not revised["created"]
+        assert revised["method"] == terms.get("method", "pix")
+        assert revised["offer"]["installments"] == terms.get("installments", 1)
+        assert revised["offer"]["offer_id"] != quote["offer"]["offer_id"]
+        assert open_quote["offer"]["offer_id"] == revised["offer"]["offer_id"]
+    elif kind == "question":
+        assert open_quote["offer"]["offer_id"] == quote["offer"]["offer_id"]
+    else:
+        assert open_quote is None
+    assert model.calls == 2
+    classify.assert_not_called()
+    assert_no_financial_action(KEY)
+
+
+@pytest.mark.parametrize(
+    "answer,classification",
+    [
+        ("Entendi", None),
+        ("PIX", None),
+        ("Essa opção funciona pra mim", "PENDENTE"),
+        ("Topo", TimeoutError()),
+    ],
+)
+def test_usedigi_uncertain_reply_keeps_same_quote_until_confirmed(
+    isolated, monkeypatch, answer, classification
+):
+    classify = (
+        Mock(side_effect=classification)
+        if isinstance(classification, Exception)
+        else Mock(return_value=classification)
+    )
+    monkeypatch.setattr(negotiation_presentation, "_generate", classify)
+    question = "Podemos fechar assim?"
+    model, turn = conversation(
+        payment_runtime(isolated),
+        quote_request("pix-preview"),
+        guard=True,
+        context={
+            "portfolio_context": {"scope_id": 2, "tenant_id": TENANT},
+            "active_workflow": (
+                "```cash-quote\n{{payment_method}} à vista, total de {{total_amount}}.\n"
+                f"{question}\n```"
+            ),
+        },
+    )
+    quote = show_preview(turn)
+    pending = SessionStore().read(KEY)["pending_payment_quote"]
+
+    uncertain = turn(answer)
+    assert uncertain[-1].content == question
+    assert (
+        uncertain[-1].additional_kwargs["payment_quote_id"]
+        == quote["offer"]["offer_id"]
+    )
+    assert SessionStore().read(KEY)["pending_payment_quote"] == pending
+    assert model.calls == 1
+    assert_no_financial_action(KEY)
+
+    final = turn("Sim")
+    result = json.loads(final[-2].content)
+    assert (
+        result["created"] and result["offer"]["offer_id"] == quote["offer"]["offer_id"]
+    )
+    assert "informe o e-mail" in final[-1].content
+    assert model.calls == 1
+    assert classify.call_count == (0 if classification is None else 1)
 
 
 @pytest.mark.parametrize(
@@ -426,17 +601,18 @@ def test_fastcollect_free_text_can_replay_only_the_same_agreement(isolated):
 
 
 @pytest.mark.parametrize(
-    "answer,addresses,provider_status",
+    "answer,addresses,provider_status,acknowledgements",
     [
-        ("sim", ["primeiro@example.test"], "accepted"),
-        ("Pode seguir", ["primeiro@example.test", "correto@example.test"], "accepted"),
-        ("sim", ["primeiro@example.test"], "failed"),
-        ("não", ["primeiro@example.test"], None),
-        ("Sim, mas não envie", ["primeiro@example.test"], None),
+        ("sim", ["primeiro@example.test"], "accepted", []),
+        ("sim", ["primeiro@example.test"], "accepted", ["Entendi", "Certo"]),
+        ("Pode seguir", ["primeiro@example.test", "correto@example.test"], "accepted", []),
+        ("sim", ["primeiro@example.test"], "failed", []),
+        ("não", ["primeiro@example.test"], None, []),
+        ("Sim, mas não envie", ["primeiro@example.test"], None, []),
     ],
 )
 def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
-    isolated, monkeypatch, answer, addresses, provider_status
+    isolated, monkeypatch, answer, addresses, provider_status, acknowledgements
 ):
     requests = []
 
@@ -491,6 +667,13 @@ def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
         assert received.additional_kwargs["payment_quote_id"] == quote_id
         assert received.content == payment_quote.QUOTE_EMAIL_CONFIRMATION
         assert address not in received.content
+        assert_no_financial_action(KEY)
+        assert not requests
+
+    for acknowledgement in acknowledgements:
+        reminder = turn(acknowledgement)[-1]
+        assert reminder.content == payment_quote.QUOTE_EMAIL_CONFIRMATION
+        assert reminder.additional_kwargs["payment_quote_id"] == quote_id
         assert_no_financial_action(KEY)
         assert not requests
 
