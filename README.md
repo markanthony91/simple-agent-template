@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.56)
+# Agent Runtime — OKF simulator (0.22.57)
+
+## 0.22.57 — continuidade do envio por e-mail na UseDigi
+
+Uma pergunta sobre fechar a mesma proposta preserva o e-mail informado
+anteriormente. A Sophia confirma a proposta e a autorização de envio em
+conjunto. O resumo é enviado ao endereço informado depois que ambos forem
+confirmados, inclusive quando o aceite for em linguagem livre.
 
 ## 0.22.56 — troca de meio de pagamento na UseDigi
 

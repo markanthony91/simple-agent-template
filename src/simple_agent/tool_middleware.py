@@ -413,8 +413,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         metadata = (
             previous.additional_kwargs if previous and previous.type == "ai" else {}
         )
-        if metadata.get("payment_quote_id") and payment_quote.standalone_email(text):
-            if reminder := self._early_email_reply(runtime, messages, user.id):
+        if metadata.get("payment_quote_id") and scope and scope[0] == 2 and (
+            payment_quote.standalone_email(text)
+            or payment_quote.asks_to_close_quote(text)
+        ):
+            if reminder := self._early_email_reply(runtime, messages, user.id, text):
                 return reminder
         normalized = _normalize(text).strip(" .!,")
         if metadata.get("cash_discount_refusal") and (
@@ -694,10 +697,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             }
         )
 
-    def _early_email_reply(self, runtime, messages, user_id):
-        scope = portfolio_context(runtime)
-        if not scope or scope[0] != 2:
-            return None
+    def _early_email_reply(self, runtime, messages, user_id, text):
         key = get_config().get("configurable", {}).get("thread_id")
         sessions = SessionStore()
         if not key or not sessions.exists(key):
@@ -711,6 +711,7 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             or state.get("unbound_session")
             or state.get("agreements")
             or not _payment_email_enabled(runtime)
+            or pending["offer"].get("snapshot_id") != state.get("snapshot_id")
             or datetime.now(timezone.utc)
             >= datetime.fromisoformat(pending["offer"]["expires_at"])
             or not payment_quote.reply_to_current_quote(
@@ -718,9 +719,15 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
             )
         ):
             return None
+        offer_id = pending["offer"]["offer_id"]
+        metadata = {"payment_quote_id": offer_id}
+        if not payment_quote.standalone_email(text):
+            if not payment_quote.early_quote_email(messages, offer_id):
+                return None
+            metadata["payment_quote_confirmation_request"] = True
         return self._modality_message(
             payment_quote.QUOTE_EMAIL_CONFIRMATION,
-            {"payment_quote_id": pending["offer"]["offer_id"]},
+            metadata,
         )
 
     def _record_free_text_acceptance(self, runtime, scope, messages):
@@ -769,6 +776,11 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 "total": payment_quote.brl(offer["negotiated_amount"]),
                 "fala_anterior": _plain_text(messages[-2].content).strip(),
             }
+            if (
+                quote["fala_anterior"] == payment_quote.QUOTE_EMAIL_CONFIRMATION
+                and payment_quote.early_quote_email(messages, offer["offer_id"])
+            ):
+                quote["confirma_envio"] = True
             selected = (
                 payment_quote.cash_method_choice(text)
                 if payment_type == "cash"
@@ -853,7 +865,10 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                         "payment_quote_confirmation_request": True,
                     },
                 )
-            current["pending_payment_quote"]["acceptance_evidence"] = evidence
+            current_quote = current["pending_payment_quote"]
+            current_quote["acceptance_evidence"] = evidence
+            if quote and quote.get("confirma_envio"):
+                current_quote["email_acceptance_evidence"] = evidence
             logger.info(
                 "QUOTE_CONSENT hostname=%s scope=%s status=accepted",
                 socket.gethostname(),
@@ -1470,10 +1485,17 @@ def _send_accepted_quote_email(runtime, key, session, payload, messages, human):
     if not (email := payment_quote.early_quote_email(messages, agreement["offer_id"])):
         return None
     answer = payment_quote.reply_text(human.content)
+    pending = session.get("pending_payment_quote")
     if not (
         payment_quote.acceptance(answer)
         or payment_quote.natural_quote_acceptance(answer, scope_id=2)
         or answer.rstrip(".!") == "topo"
+        or (
+            pending
+            and pending["offer"]["offer_id"] == agreement["offer_id"]
+            and pending.get("email_acceptance_evidence")
+            == payment_quote.acceptance_evidence(pending, human.id, answer)
+        )
     ):
         return None
     if not _payment_email_enabled(runtime):
