@@ -952,6 +952,156 @@ def test_usedigi_can_quote_cash_after_explaining_installments_are_unavailable(se
 
 
 @pytest.mark.parametrize(
+    "answer,user",
+    [
+        (
+            "O único meio disponível à vista é o PIX.",
+            "Mudei de ideia, quero pagar pelo outro meio.",
+        ),
+        ("Podemos seguir com essa opção em boleto?", "Tem outro meio?"),
+        (TimeoutError(), "Mude para boleto."),
+    ],
+)
+def test_usedigi_explains_unavailable_method_without_requoting(
+    setup, monkeypatch, answer, user
+):
+    generated = []
+
+    def wording(context, instruction, data, **kwargs):
+        generated.append(data)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(negotiation_presentation, "_generate", wording)
+    model = CountingModel(
+        responses=[
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            use(
+                "generate_payment_offer",
+                payment_type="cash",
+                method="pix",
+                installments=1,
+                policy_path=USEDIGI_POLICY_PATH,
+            ),
+        ]
+    )
+    key = "usedigi-no-other-cash-method"
+    turn = setup(scope=2, policy=USEDIGI_CASH_ONLY_POLICY)(key, model, optimize=True)
+    first = turn("Quero pagar à vista no Pix.")
+    pending = SessionStore().read(key)["pending_payment_quote"]
+
+    explained = turn(user)
+    assert generated == [{"meio_disponivel": "PIX", "modalidade": "à vista"}]
+    assert "pix" in explained.content.casefold()
+    assert "boleto" not in explained.content.casefold()
+    if answer == "O único meio disponível à vista é o PIX.":
+        assert explained.content.startswith(answer)
+    assert (
+        explained.additional_kwargs["payment_quote_id"]
+        == first.additional_kwargs["payment_quote_id"]
+    )
+    assert SessionStore().read(key)["pending_payment_quote"] == pending
+    assert_no_financial_action(key)
+
+    turn("Sim.")
+    state = SessionStore().read(key)
+    assert set(state["agreements"]) == {pending["offer"]["offer_id"]}
+    assert len(state["payments"]) == 1
+    assert not state["deliveries"]
+    assert model.calls == 2
+
+
+def test_usedigi_can_still_switch_to_another_approved_cash_method(setup, monkeypatch):
+    def no_wording_call(*args, **kwargs):
+        pytest.fail("a validated alternative should follow the existing tool flow")
+
+    monkeypatch.setattr(negotiation_presentation, "_generate", no_wording_call)
+    policy = USEDIGI_CASH_ONLY_POLICY.replace("cash: [pix]", "cash: [pix, boleto]")
+    model = CountingModel(
+        responses=[
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            *[
+                use(
+                    "generate_payment_offer",
+                    payment_type="cash",
+                    method=method,
+                    installments=1,
+                    policy_path=USEDIGI_POLICY_PATH,
+                )
+                for method in ("pix", "boleto")
+            ],
+        ]
+    )
+    key = "usedigi-another-cash-method"
+    turn = setup(scope=2, policy=policy)(key, model, optimize=True)
+    pix = turn("Quero pagar à vista no Pix.")
+    boleto = turn("Mudei de ideia, quero pagar pelo outro meio.")
+    pending = SessionStore().read(key)["pending_payment_quote"]
+    assert (
+        boleto.additional_kwargs["payment_quote_id"]
+        != pix.additional_kwargs["payment_quote_id"]
+    )
+    assert pending["method"] == "boleto"
+    assert_no_financial_action(key)
+    turn("Pode seguir.")
+    state = SessionStore().read(key)
+    assert set(state["agreements"]) == {pending["offer"]["offer_id"]}
+    assert [payment["method"] for payment in state["payments"].values()] == ["boleto"]
+
+
+@pytest.mark.parametrize(
+    "changes_modality", [False, True], ids=["contact", "installment"]
+)
+def test_usedigi_keeps_other_intents_about_means_and_modality(
+    setup, monkeypatch, changes_modality
+):
+    def no_wording_call(*args, **kwargs):
+        pytest.fail("an unrelated intent should follow the existing workflow")
+
+    monkeypatch.setattr(negotiation_presentation, "_generate", no_wording_call)
+    clarification = "Posso te orientar sobre o contato."
+    installment = use(
+        "generate_payment_offer",
+        payment_type="installment",
+        method="boleto",
+        installments=2,
+        policy_path=USEDIGI_POLICY_PATH,
+    )
+    model = CountingModel(
+        responses=[
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            use(
+                "generate_payment_offer",
+                payment_type="cash",
+                method="pix",
+                installments=1,
+                policy_path=USEDIGI_POLICY_PATH,
+            ),
+            installment if changes_modality else say(clarification),
+        ]
+    )
+    key = "usedigi-other-intents-with-a-cash-quote"
+    turn = setup(scope=2, policy=USEDIGI_POLICY)(key, model, optimize=True)
+    cash = turn("Quero pagar à vista no Pix.")
+    if changes_modality:
+        turn("Quero pagar pelo outro meio, em duas vezes.")
+    else:
+        assert (
+            turn("Tem outro meio para falar com o atendimento?").content
+            == clarification
+        )
+    pending = SessionStore().read(key)["pending_payment_quote"]
+    if changes_modality:
+        assert (pending["method"], pending["offer"]["installments"]) == ("boleto", 2)
+    else:
+        assert (
+            pending["offer"]["offer_id"] == cash.additional_kwargs["payment_quote_id"]
+        )
+    assert_no_financial_action(key)
+
+
+@pytest.mark.parametrize(
     "policy",
     [
         USEDIGI_CASH_ONLY_POLICY.replace("status: published", "status: draft"),

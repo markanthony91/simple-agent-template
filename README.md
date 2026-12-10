@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.55)
+# Agent Runtime — OKF simulator (0.22.56)
+
+## 0.22.56 — troca de meio de pagamento na UseDigi
+
+Ao responder a uma proposta pedindo outro meio de pagamento, a Sophia
+considera os meios validados pela política para aquela modalidade. Se
+houver apenas o meio já apresentado, a conversa esclarece essa condição
+e mantém a proposta disponível para confirmação.
 
 ## 0.22.55 — aceite e reuso de acordos na UseDigi
 

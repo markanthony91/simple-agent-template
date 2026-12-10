@@ -758,16 +758,60 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
         if pending.get("acceptance_evidence") == evidence:
             return session, None
         quote = None
+        method_notice = None
         if scope[0] == 2:
             offer = pending["offer"]
+            payment_type = offer["payment_type"]
+            method = pending["method"]
             quote = {
-                "meio": pending["method"],
+                "meio": method,
                 "parcelas": offer["installments"],
                 "total": payment_quote.brl(offer["negotiated_amount"]),
                 "fala_anterior": _plain_text(messages[-2].content).strip(),
             }
-        intent = negotiation_presentation.classify_quote_reply(
-            runtime.context, text, scope_id=scope[0], quote=quote
+            selected = (
+                payment_quote.cash_method_choice(text)
+                if payment_type == "cash"
+                else None
+            )
+            requests_other_method = (
+                selected != method
+                if selected
+                else (
+                    negotiation_presentation.OTHER_PAYMENT_METHOD.search(text)
+                    and (
+                        re.search(r"\b(?:pagar|pagamento|quitar)\b", text)
+                        or re.fullmatch(
+                            r"(?:(?:existe|tem|quero|prefiro|pode ser) )?(?:um(?:a)? )?"
+                            + negotiation_presentation.OTHER_PAYMENT_METHOD.pattern
+                            + r"[.!?]?",
+                            text,
+                        )
+                    )
+                )
+            )
+            changes_modality = (
+                r"\b(?:parcel\w*|vezes|\d+\s*x)\b"
+                if payment_type == "cash"
+                else r"\b(?:[àa] vista|de uma vez)\b"
+            )
+            if (
+                requests_other_method
+                and not re.search(changes_modality, text)
+                and not payment_quote.NO_MORE_OFFERS.search(_normalize(text))
+                and (options := payment_options(session, payment_type))
+                and options["payment_type"] == payment_type
+                and options["methods"] == [method]
+            ):
+                method_notice = negotiation_presentation.explain_only_payment_method(
+                    runtime.context, method=method, payment_type=payment_type
+                )
+        intent = (
+            "PENDENTE"
+            if method_notice
+            else negotiation_presentation.classify_quote_reply(
+                runtime.context, text, scope_id=scope[0], quote=quote
+            )
         )
         if intent != "ACEITE" and not (intent == "PENDENTE" and quote):
             return None, None
@@ -787,12 +831,21 @@ class PaymentConfirmationMiddleware(AgentMiddleware):
                 return None, None
             if intent == "PENDENTE":
                 question = quote["fala_anterior"].rsplit("\n", 1)[-1].strip()
+                if method_notice:
+                    question = re.split(r"(?<=[.!?])\s+", question)[-1]
                 if not (
                     len(question) <= 120
                     and question.endswith("?")
                     and not re.search(r"\d|R\$|@", question)
                 ):
                     question = payment_quote.USEDIGI_QUOTE_CONFIRMATION
+                if method_notice:
+                    if question == payment_quote.QUOTE_EMAIL_CONFIRMATION or (
+                        set(re.findall(r"\b(?:pix|boleto)\b", question.casefold()))
+                        - {method}
+                    ):
+                        question = payment_quote.USEDIGI_QUOTE_CONFIRMATION
+                    question = f"{method_notice} {question}"
                 return None, self._modality_message(
                     question,
                     {
