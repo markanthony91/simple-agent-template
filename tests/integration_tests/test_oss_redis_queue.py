@@ -12,7 +12,9 @@ from langchain_core.messages import AIMessageChunk
 from starlette.testclient import TestClient
 
 
-def test_redis_worker_and_stream(monkeypatch, tmp_path):
+@pytest.mark.parametrize("wait_event_connections", [0, 2])
+def test_redis_worker_and_stream(monkeypatch, tmp_path, wait_event_connections):
+    monkeypatch.setenv("OSS_RUNTIME_WAIT_EVENT_CONNECTIONS", str(wait_event_connections))
     database_url = os.getenv("OSS_REDIS_TEST_DATABASE_URL")
     redis_url = os.getenv("OSS_REDIS_TEST_URL")
     if not database_url or not redis_url:
