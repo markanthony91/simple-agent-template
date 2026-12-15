@@ -214,3 +214,31 @@ Preserva até duas linhas vazias e entrega uma mensagem única para o editor.
 O portal deve exibir o texto recebido sem prefixo próprio. A saudação não
 confirma identidade. Sem o bloco válido ou quando há um pedido junto ao
 cumprimento, o modelo segue responsável pela resposta.
+
+<a id="pedido-cpf-usedigi"></a>
+
+### Pedido de CPF da UseDigi
+
+Desde a versão 0.26.1, o bloco opcional abaixo define a disposição do
+pedido dos três primeiros dígitos no escopo 2. Use no máximo um bloco.
+
+```identity-request
+Posso te ajudar com isso, {{customer_first_name}}.
+Para consultar sua dívida, preciso validar sua identidade. Informe apenas os 3 primeiros dígitos do seu CPF.
+```
+
+Entre duas frases use um espaço ou de uma a três quebras de linha.
+Uma quebra inicia outra linha, duas deixam uma linha em branco e três
+deixam duas linhas em branco. Preserve as três frases e a variável do nome.
+Um bloco ausente, duplicado ou inválido mantém o comportamento anterior.
+
+O Runtime exige uma sessão vinculada à mesma carteira, primeiro nome válido
+do formulário, identidade pendente e política de três dígitos sem segundo fator.
+O bloco só formata o pedido de consulta já selecionado pela validação existente.
+A identificação em atendimento ativo e os demais pedidos permanecem iguais.
+
+O modelo não recebe esse bloco. Nos turnos elegíveis antes da identificação,
+o Runtime retém os trechos provisórios até auditar a resposta, inclusive quando
+o modelo inicia uma frase antes de chamar uma ferramenta. A resposta formatada
+traz `workflow_identity_request` e `deterministic_reply` em `additional_kwargs`.
+Exiba a mensagem uma vez, preservando as quebras e sem adicionar um prefixo.

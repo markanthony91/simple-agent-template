@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.25.1)
+# Agent Runtime — OKF simulator (0.26.1)
+
+## 0.26.1 — pedido dos três dígitos na UseDigi
+
+O bloco opcional [`identity-request`](docs/CONTENT_CHANGES.md#pedido-cpf-usedigi)
+define o espaçamento entre frases do pedido de CPF. A sessão fornece o
+primeiro nome do formulário. O chat recebe uma única mensagem após a
+validação do texto pelo Runtime.
 
 ## 0.25.1 — texto livre no resumo da UseDigi
 
