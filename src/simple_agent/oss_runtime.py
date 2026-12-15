@@ -53,7 +53,7 @@ from simple_agent.managed_graph import graph as agent_graph
 from simple_agent.llm_control_plane import resolve_routes
 from simple_agent.raw_compiler_graph import graph as raw_graph
 from simple_agent.tools.payment_tools import send_voice_demo_email
-from simple_agent.services import replica_storage
+from simple_agent.services import content_changes, replica_storage
 from simple_agent.services.channel_console import fastcollect_demo_chat_allowed
 from simple_agent.services.identity_policy import (
     FASTCOLLECT_DEMO_CPF,
@@ -355,6 +355,7 @@ def _setup():
                 PRIMARY KEY (assistant_id, version)
             )"""
         )
+        content_changes.setup(db)
         db.execute(
             """CREATE TABLE IF NOT EXISTS langgraph.legacy_thread_state (
                 thread_id text PRIMARY KEY,
@@ -640,28 +641,86 @@ async def assistant_update(request):
             **previous,
             **{key: value for key, value in body.items() if key != "expected_version"},
         }
-        record["version"] = previous["version"] + 1
-        record["updated_at"] = datetime.now(UTC).isoformat()
-        db.execute(
-            """INSERT INTO langgraph.oss_assistant_versions
-               (assistant_id,version,record,created_at,hostname)
-               VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-            (
-                assistant_id,
-                previous["version"],
-                Jsonb(previous),
-                previous.get("updated_at")
-                or previous.get("created_at")
-                or datetime.now(UTC),
-                os.uname().nodename,
-            ),
-        )
-        db.execute(
-            "UPDATE langgraph.legacy_assistants SET record=%s WHERE assistant_id=%s",
-            (Jsonb(record), assistant_id),
-        )
-        _save_assistant_version(db, request, record, previous)
+        _commit_assistant(db, request, previous, record)
     return _response(record)
+
+
+def _commit_assistant(db, request, previous, record):
+    assistant_id = previous["assistant_id"]
+    record["version"] = previous["version"] + 1
+    record["updated_at"] = datetime.now(UTC).isoformat()
+    db.execute(
+        """INSERT INTO langgraph.oss_assistant_versions
+           (assistant_id,version,record,created_at,hostname)
+           VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+        (
+            assistant_id,
+            previous["version"],
+            Jsonb(previous),
+            previous.get("updated_at")
+            or previous.get("created_at")
+            or datetime.now(UTC),
+            os.uname().nodename,
+        ),
+    )
+    db.execute(
+        "UPDATE langgraph.legacy_assistants SET record=%s WHERE assistant_id=%s",
+        (Jsonb(record), assistant_id),
+    )
+    _save_assistant_version(db, request, record, previous)
+
+
+def _content_transaction(request, assistant_id, data):
+    with _db(connect_timeout=2) as db, db.transaction():
+        db.execute("SET LOCAL lock_timeout='1500ms'")
+        db.execute("SET LOCAL statement_timeout='5000ms'")
+
+        def save(previous, context):
+            _commit_assistant(db, request, previous, {**previous, "context": context})
+
+        return content_changes.process(db, assistant_id, data, _state, save)
+
+
+async def assistant_content_changes(request):
+    if not content_changes.enabled():
+        return _response({"detail": "not_found"}, 404)
+    if (
+        "origin" in request.headers
+        or "x-scope-id" in request.headers
+        or request.url.query
+    ):
+        return _response({"detail": "invalid_session"}, 403)
+    assistant_id = request.path_params["assistant_id"]
+    data = None
+    try:
+        if str(UUID(assistant_id)) != assistant_id:
+            raise ValueError
+        if request.method == "POST":
+            if (
+                request.headers.get("content-type", "").split(";")[0].strip()
+                != "application/json"
+            ):
+                raise ValueError
+            raw = bytearray()
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 65536:
+                    return _response({"detail": "invalid_request"}, 413)
+                raw.extend(chunk)
+            data = json.loads(raw)
+            content_changes.validate(
+                data, request.headers.get("x-zerai-version-author", "")
+            )
+        return _response(
+            await run_in_threadpool(_content_transaction, request, assistant_id, data)
+        )
+    except content_changes.Refused as exc:
+        return _response({"detail": str(exc)}, exc.status)
+    except (ValueError, RecursionError):
+        return _response({"detail": "invalid_request"}, 400)
+    except psycopg.errors.LockNotAvailable:
+        return _response({"detail": "change_in_progress"}, 409)
+    except psycopg.Error:
+        return _response({"detail": "change_unconfirmed"}, 503)
 
 
 async def assistant_versions(request):
@@ -1785,6 +1844,11 @@ app = Starlette(
         Route("/assistants/{assistant_id}", assistant_update, methods=["PATCH"]),
         Route(
             "/assistants/{assistant_id}/versions", assistant_versions, methods=["POST"]
+        ),
+        Route(
+            "/assistants/{assistant_id}/content-changes",
+            assistant_content_changes,
+            methods=["GET", "POST"],
         ),
         Route("/threads", thread_create, methods=["POST"]),
         Route("/threads/search", thread_search, methods=["POST"]),

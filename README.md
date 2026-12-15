@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.22.58)
+# Agent Runtime — OKF simulator (0.23.0)
+
+## 0.23.0 — edição de propostas no Workflow
+
+A Central pode atualizar a redação de uma prévia à vista ou parcelada da
+UseDigi a partir da mensagem da conversa. A rota é privada e fica desativada
+por padrão. Veja [contrato, testes e reversão](docs/CONTENT_CHANGES.md).
 
 ## 0.22.58 — recuperação de envio por voz
 
@@ -1085,5 +1091,5 @@ alterados em `changed_fields` e inclui a atribuição cifrada opcional recebida 
 
 Atribuição ausente indica uma chamada sem identificação da Central. Versões
 anteriores à mudança não recebem autoria retroativa. A restauração cria outra
-versão com a sua própria atribuição. Não há mudança de esquema, de prompt ou
-de validação das ferramentas.
+versão com a sua própria atribuição. O histórico usa a tabela de versões existente.
+A edição pelo portal também registra recibos quando habilitada.
