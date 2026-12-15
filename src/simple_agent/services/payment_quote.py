@@ -28,6 +28,18 @@ def brl(value: Any) -> str:
     return f"R$ {whole.replace(',', '.')},{cents}"
 
 
+def installment_lines(offer: dict) -> list[str]:
+    lines = []
+    for index, amount in enumerate(offer["installment_schedule"], 1):
+        label = (
+            "Entrada (1ª parcela)"
+            if index == 1 and Decimal(offer.get("down_payment_amount", "0")) > 0
+            else f"{index}ª parcela"
+        )
+        lines.append(f"{label}: {brl(amount)}")
+    return lines
+
+
 def summary(offer: dict, method: str) -> str:
     cash = offer["payment_type"] == "cash"
     lines = [
@@ -66,13 +78,7 @@ def summary(offer: dict, method: str) -> str:
                 "Parcelamento",
             ]
         )
-        for index, amount in enumerate(offer["installment_schedule"], 1):
-            label = (
-                "Entrada (1ª parcela)"
-                if index == 1 and Decimal(offer.get("down_payment_amount", "0")) > 0
-                else f"{index}ª parcela"
-            )
-            lines.append(f"{label}: {brl(amount)}")
+        lines.extend(installment_lines(offer))
         lines.extend(["", f"Total da negociação: {brl(offer['negotiated_amount'])}"])
     if has_discount:
         ending = " pagando à vista" if cash else ""

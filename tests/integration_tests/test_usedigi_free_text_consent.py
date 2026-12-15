@@ -810,3 +810,54 @@ def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
         address.encode() not in SessionStore().database.read_bytes()
         for address in addresses
     )
+
+
+@pytest.mark.parametrize("cash", [True, False])
+def test_agreement_workflow_only_after_real_tool_commit(isolated, cash):
+    from tests.unit_tests.test_direct_replies import (
+        AGREEMENT,
+        EMAIL_BLOCK,
+        EMAIL_REQUEST,
+    )
+
+    terms = (
+        {}
+        if cash
+        else dict(payment_type="installment", method="boleto", installments=3)
+    )
+    quote = (
+        "```cash-quote\n{{payment_method}} por {{total_amount}}. Podemos fechar?\n```"
+        if cash
+        else "```installment-quote\n{{installment_terms}} por {{total_amount}}. Podemos fechar?\n```"
+    )
+    model, turn = conversation(
+        payment_runtime(isolated),
+        quote_request("proposal", **terms),
+        context={
+            "portfolio_context": {"scope_id": 2, "tenant_id": TENANT},
+            "active_workflow": quote + "\n" + AGREEMENT + EMAIL_BLOCK,
+        },
+    )
+    preview = turn(
+        "Quero pagar à vista por Pix"
+        if cash
+        else "Quero parcelar em três vezes no boleto"
+    )
+    assert "Apenas demonstração" not in preview[-1].content
+    assert "agreement_summary_fields" not in preview[-1].additional_kwargs
+    assert_no_financial_action(KEY)
+
+    final = turn("podemos fechar")
+    result = json.loads(final[-2].content)
+    assert result["created"]
+    assert (
+        result["offer"]["offer_id"] == preview[-1].additional_kwargs["payment_quote_id"]
+    )
+    fields = final[-1].additional_kwargs["agreement_summary_fields"]
+    assert fields["payment_code"] == result["payment"]["payment_code"]
+    assert fields["total_amount"] == payment_quote.brl(
+        result["offer"]["negotiated_amount"]
+    )
+    assert final[-1].content.endswith(f"Apenas demonstração\n\n{EMAIL_REQUEST}")
+    assert len(SessionStore().read(KEY)["agreements"]) == 1
+    assert model.calls == 1
