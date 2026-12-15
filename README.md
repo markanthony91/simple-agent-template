@@ -1074,3 +1074,16 @@ policies. See [the policy contract](docs/POLICY_CONTRACT.md).
 ### Capacidade por canal e carteira
 
 O Runtime OSS com PostgreSQL e Redis pode distribuir os turnos de chat web e WhatsApp entre carteiras e antecipar a capacidade para campanhas. A opção de fila justa mantém a ordem das mensagens em cada conversa. A configuração hospedada comporta uma origem e um serviço de execução sob demanda, com quatro executores cada. [Operação, pré-aquecimento e retorno](docs/runtime-capacity-operations.md). [Escala publicada, limites medidos e decisão sobre WhatsApp](docs/evidence/escala-runtime-whatsapp.md).
+
+## Histórico do assistente OSS
+
+A criação e a atualização do assistente salvam a revisão na mesma transação
+do registro ativo. O campo `version_audit` existe apenas no histórico retornado
+por `POST /assistants/{assistant_id}/versions`. Ele lista os textos efetivamente
+alterados em `changed_fields` e inclui a atribuição cifrada opcional recebida em
+`X-Zerai-Version-Author`. Somente a Central emissora autentica esse conteúdo.
+
+Atribuição ausente indica uma chamada sem identificação da Central. Versões
+anteriores à mudança não recebem autoria retroativa. A restauração cria outra
+versão com a sua própria atribuição. Não há mudança de esquema, de prompt ou
+de validação das ferramentas.

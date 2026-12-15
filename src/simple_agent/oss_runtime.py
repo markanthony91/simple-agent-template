@@ -479,7 +479,34 @@ async def assistant_get(request):
     return _response(record) if record else _response({"detail": "not_found"}, 404)
 
 
+def _save_assistant_version(db, request, record, previous=None):
+    # Keep attribution in the immutable history only, outside the assistant and LLM.
+    before = (previous or {}).get("context") or {}
+    after = record.get("context") or {}
+    audit = {
+        "changed_fields": [
+            key for key in _INSTRUCTION_FIELDS if before.get(key) != after.get(key)
+        ],
+    }
+    seal = request.headers.get("x-zerai-version-author")
+    if seal:
+        # Only the issuing server can authenticate and read the operator identity.
+        audit["seal"] = seal
+    db.execute(
+        """INSERT INTO langgraph.oss_assistant_versions
+           (assistant_id,version,record,hostname) VALUES (%s,%s,%s,%s)""",
+        (
+            record["assistant_id"],
+            record["version"],
+            Jsonb({**record, "version_audit": audit}),
+            os.uname().nodename,
+        ),
+    )
+
+
 async def assistant_create(request):
+    if len(request.headers.get("x-zerai-version-author", "")) > 2048:
+        return _response({"detail": "invalid_request"}, 400)
     body = await request.json()
     if not isinstance(body, dict) or set(body) - {
         "graph_id",
@@ -563,10 +590,13 @@ async def assistant_create(request):
                 os.uname().nodename,
             ),
         )
+        _save_assistant_version(db, request, record)
     return _response(record)
 
 
 async def assistant_update(request):
+    if len(request.headers.get("x-zerai-version-author", "")) > 2048:
+        return _response({"detail": "invalid_request"}, 400)
     body = await request.json()
     allowed = {
         "context",
@@ -630,11 +660,7 @@ async def assistant_update(request):
             "UPDATE langgraph.legacy_assistants SET record=%s WHERE assistant_id=%s",
             (Jsonb(record), assistant_id),
         )
-        db.execute(
-            """INSERT INTO langgraph.oss_assistant_versions
-               (assistant_id,version,record,hostname) VALUES (%s,%s,%s,%s)""",
-            (assistant_id, record["version"], Jsonb(record), os.uname().nodename),
-        )
+        _save_assistant_version(db, request, record, previous)
     return _response(record)
 
 

@@ -90,7 +90,7 @@ def test_oss_boots_without_legacy_history(monkeypatch):
         saved = client.patch(
             f"/assistants/{assistant_id}",
             json={"expected_version": 1, "context": {"system_prompt": "second"}},
-            headers=headers,
+            headers={**headers, "X-Zerai-Version-Author": "sealed-operator"},
         )
         assert saved.status_code == 200
         assert saved.json()["version"] == 2
@@ -108,6 +108,31 @@ def test_oss_boots_without_legacy_history(monkeypatch):
         assert [row["version"] for row in versions] == [2, 1]
         assert versions[0]["context"]["system_prompt"] == "second"
         assert versions[1]["context"] == {}
+        assert "version_audit" not in versions[1]
+        assert "version_audit" not in saved.json()
+        assert versions[0]["version_audit"] == {
+            "changed_fields": ["system_prompt"],
+            "seal": "sealed-operator",
+        }
+        direct = client.patch(
+            f"/assistants/{assistant_id}",
+            json={"expected_version": 2, "context": {"active_workflow": "third"}},
+            headers=headers,
+        )
+        assert direct.status_code == 200
+        rows = client.post(versions_url, json={}, headers=headers).json()
+        assert rows[0]["version_audit"] == {
+            "changed_fields": ["system_prompt", "active_workflow"]
+        }
+        assert rows[1:] == versions
+        assert (
+            client.patch(
+                f"/assistants/{assistant_id}",
+                json={"version_audit": {"actor": "forged"}},
+                headers=headers,
+            ).status_code
+            == 400
+        )
         assert client.post("/threads/search", json={}, headers=headers).json() == []
         thread = client.post("/threads", json={}, headers=headers)
         assert thread.status_code == 200
