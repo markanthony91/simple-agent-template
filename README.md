@@ -2,8 +2,10 @@
 
 ## 0.25.1 — texto livre no resumo da UseDigi
 
-O Workflow pode personalizar ou omitir o aviso do resumo final. Os oito
-campos dinâmicos continuam obrigatórios e são preenchidos pelo Runtime.
+O Workflow pode personalizar ou omitir o aviso do resumo final. O bloco
+opcional `agreement-labels` permite trocar os rótulos do cronograma, da
+parcela, da entrada e do desconto. Os oito campos dinâmicos continuam
+obrigatórios e são preenchidos pelo Runtime.
 O modelo padrão continua disponível quando o texto contradiz a simulação.
 
 ## 0.25.0 — resumo da UseDigi após o aceite

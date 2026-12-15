@@ -656,3 +656,115 @@ def test_summary_rejects_contradictions_and_literal_amounts(agreed, notice):
     assert result.content == render_direct_reply(
         "generate_payment_offer", payment_result()
     )
+
+
+def label_block(raw):
+    return "\n```agreement-labels\n" + raw + "\n```"
+
+
+LABELS = label_block(
+    '{"schedule":"Condições","installment":"prestação","entry":"Sinal","discount":"Abatimento"}'
+)
+
+
+@pytest.mark.parametrize("entry", [True, False])
+def test_summary_labels_keep_each_amount_and_position(agreed, entry):
+    payload = payment_result()
+    payload["offer"].update(
+        installments=2,
+        installment_schedule=["2936.71", "2936.71"],
+        down_payment_amount="2936.71" if entry else "0",
+    )
+    doc = (AGREEMENT + EMAIL_BLOCK + LABELS).replace("\n", "\r\n")
+    result = agreed(doc, payload)
+    fields = result.additional_kwargs["agreement_summary_fields"]
+    first = "Sinal (1ª prestação)" if entry else "1ª prestação"
+    assert (
+        fields["installment_schedule"]
+        == f"Condições\n{first}: R$ 2.936,71\n2ª prestação: R$ 2.936,71"
+    )
+    assert fields["installment_schedule"] in result.content
+    assert fields["discount_details"] == ""
+    assert len(fields) == 8
+    assert load_agent_prompt(workflow="Orientação\n" + doc) == load_agent_prompt(
+        workflow="Orientação"
+    )
+
+
+def test_summary_labels_cash_discount(agreed):
+    payload = payment_result()
+    payload["offer"].update(
+        payment_type="cash",
+        discount_amount="176.20",
+        discount_percentage="3",
+        negotiated_amount="5697.22",
+    )
+    payload["payment"]["method"] = "pix"
+    result = agreed(AGREEMENT + LABELS, payload)
+    fields = result.additional_kwargs["agreement_summary_fields"]
+    assert fields["discount_details"] == "Abatimento (3%): − R$ 176,20"
+    assert fields["installment_schedule"] == ""
+    assert "Abatimento (3%): − R$ 176,20" in result.content
+    assert "Condições" not in result.content
+
+
+@pytest.mark.parametrize("name", ["A", "a" * 100])
+def test_summary_accepts_partial_labels(agreed, name):
+    result = agreed(AGREEMENT + label_block(json.dumps({"schedule": name})))
+    assert f"{name}\n1ª parcela: R$ 1.957,81" in result.content
+    assert "3ª parcela: R$ 1.957,80" in result.content
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        LABELS + LABELS,
+        label_block("invalid"),
+        label_block("[]"),
+        label_block('{"schedule":"Novo",\n"entry":"Sinal"}'),
+        label_block('{"schedule":"Novo","schedule":"Outro"}'),
+        label_block('{"schedule":"Novo","unknown":"Outro"}'),
+        *[
+            label_block(json.dumps({"schedule": "Novo", "entry": label}))
+            for label in (
+                "",
+                " ",
+                "a" * 101,
+                " Sinal",
+                "Sinal ",
+                "A\nB",
+                1,
+                {},
+                None,
+                "R$ 99",
+                "PIX",
+                "boleto",
+                "à vista",
+                "Parcelado",
+                "E-mail",
+                "Pagamento real",
+                "Não é uma simulação",
+                "CPF",
+                "{{payment_code}}",
+            )
+        ],
+    ],
+)
+def test_invalid_summary_labels_fall_back_only_for_labels(agreed, block):
+    doc = AGREEMENT + EMAIL_BLOCK
+    result = agreed(doc + block)
+    expected = agreed(doc)
+    assert result.content == expected.content
+    assert (
+        result.additional_kwargs["agreement_summary_fields"]
+        == expected.additional_kwargs["agreement_summary_fields"]
+    )
+    assert load_agent_prompt(workflow="Orientação" + block) == load_agent_prompt(
+        workflow="Orientação"
+    )
+
+
+def test_summary_labels_do_not_apply_to_other_scopes(agreed):
+    result = agreed(AGREEMENT + LABELS, scope=5)
+    assert result.content == agreed(AGREEMENT, scope=5).content
+    assert "agreement_summary_fields" not in result.additional_kwargs
