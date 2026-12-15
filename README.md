@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.26.1)
+# Agent Runtime — OKF simulator (0.26.3)
+
+## 0.26.3 — rótulo do código por meio de pagamento
+
+O [resumo final da UseDigi](docs/CONTENT_CHANGES.md#resumo-apos-o-aceite)
+aceita `boleto_code` e `pix_code` no bloco `agreement-labels`. O método
+da operação determina qual rótulo aparece. O código e os valores continuam
+vindo do acordo criado.
 
 ## 0.26.1 — pedido dos três dígitos na UseDigi
 

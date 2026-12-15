@@ -16,11 +16,13 @@ DEFAULT_EMAIL_REQUEST = (
     "Para concluir, informe o e-mail que receberá a proposta e as instruções simuladas."
 )
 _FIELD = re.compile(r"{{([a-z_]+)}}")
+_CODE_LINE = re.compile(r"[^{}\s](?:[^{}\n]*[^{}\s])? {{payment_code}}")
+_CODE_LABELS = {"boleto_code": "boleto", "pix_code": "pix"}
 _NO_CHARGE = re.compile(
     r"\b(?:nao gera|nao ha|sem) (?:cobranca nem pagamento|cobranca|pagamento|valor) real\b"
 )
 _CONTRADICTION = re.compile(
-    r"\b(?:pagamento|cobranca|boleto|acordo|deposito|transacao) "
+    r"\b(?:pagamento|cobranca|boleto|pix|acordo|deposito|transacao) "
     r"(?:e |foi )?(?:real|verdadeir[oa]|efetivad[oa])\b|"
     r"\b(?:nao (?:e|se trata de)|nunca foi) (?:uma? |apenas |so )?"
     r"(?:demo|demonstracao|demonstrativ[oa]|simulacao|simulad[oa]|simulacoes)\b"
@@ -44,11 +46,15 @@ def _literal(text: str) -> str:
     return plain
 
 
-def _valid_copy(text: str) -> bool:
+def _valid_copy(text: str, code_method: str | None = None) -> bool:
     literal = _literal(text)
     return (
         bool(literal)
-        and not re.search(r"\b(?:e-?mail|pix|boleto|parcelado|a vista)\b", literal)
+        and not re.search(r"\b(?:e-?mail|parcelado|a vista)\b", literal)
+        and all(
+            method == code_method
+            for method in re.findall(r"\b(?:pix|boleto)\b", literal)
+        )
         and not any(
             _CONTRADICTION.search(_NO_CHARGE.sub("", " ".join(line.split())))
             for line in literal.splitlines()
@@ -73,13 +79,13 @@ def _labels(workflow: str) -> dict[str, str]:
     labels = {}
     for key, value in pairs:
         if (
-            key not in {"schedule", "installment", "entry", "discount"}
+            key not in {"schedule", "installment", "entry", "discount", *_CODE_LABELS}
             or key in labels
             or not isinstance(value, str)
             or not 1 <= len(value) <= 100
             or value != value.strip()
             or "\n" in value
-            or not _valid_copy(value)
+            or not _valid_copy(value, _CODE_LABELS.get(key))
         ):
             return {}
         labels[key] = value
@@ -152,6 +158,13 @@ def workflow_summary(
     }
     if sorted(_FIELD.findall(template)) != sorted(fields):
         return None
+    # A method-specific override changes only the literal before the code.
+    code_label = labels.get(f"{payment['method']}_code")
+    if code_label:
+        lines = [
+            code_label + " {{payment_code}}" if _CODE_LINE.fullmatch(line) else line
+            for line in lines
+        ]
     # Drop only absent optional fields. Blank lines belong to the approved layout.
     rendered = "\n".join(
         _FIELD.sub(lambda m: fields[m[1]], line)
