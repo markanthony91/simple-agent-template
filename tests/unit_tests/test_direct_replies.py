@@ -597,3 +597,46 @@ def test_agreement_not_used_elsewhere(agreed):
     )
     assert "agreement_summary_fields" not in duplicate.additional_kwargs
     assert "já foi registrado" in duplicate.content
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "apenas demo",
+        "Isto é uma DEMONSTRAÇÃO!",
+        "Resumo demonstrativo.",
+        "Exemplo simulado, sem valor real.",
+        "SIMULACAO. Não há pagamento real.",
+        "Simulação sem cobrança nem pagamento real.",
+        "Exemplo de simulações para treinamento.",
+        "Esta simulação não gera cobrança nem pagamento real.",
+    ],
+)
+def test_summary_accepts_approved_simulation_wording(agreed, notice):
+    doc = AGREEMENT.replace("Apenas demonstração", notice)
+    result = agreed(doc)
+    assert "agreement_summary_fields" in result.additional_kwargs
+    assert f"\n\n{notice}\n\n" in result.content
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "",
+        "Código da simulação:",
+        "Democracia",
+        "Não é uma demonstração.",
+        "NAO se trata de uma DEMO",
+        "Sem simulação.",
+        "Demo. Pagamento real.",
+        "Apenas demo\nPagamento efetivado.",
+        "Apenas demo. Valor real.",
+        "Apenas demo por R$ 10.",
+    ],
+)
+def test_summary_requires_static_notice_without_contradictions(agreed, notice):
+    result = agreed(AGREEMENT.replace("Apenas demonstração", notice))
+    assert "agreement_summary_fields" not in result.additional_kwargs
+    assert result.content == render_direct_reply(
+        "generate_payment_offer", payment_result()
+    )
