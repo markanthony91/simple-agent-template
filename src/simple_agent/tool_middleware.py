@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from time import perf_counter
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -27,6 +28,7 @@ from langchain_core.messages import (
 )
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
+from simple_agent.prompt_loader import OPENING_GREETING_BLOCK
 from simple_agent.services import negotiation_presentation, payment_quote
 from simple_agent.services.demo_summary import demo_summary_reply
 from simple_agent.services.agreement_summary import (
@@ -59,6 +61,7 @@ from simple_agent.services.portfolio_okf import (
 )
 from simple_agent.services.identity_policy import (
     FASTCOLLECT_DEMO_CPF,
+    demo_display_name,
     fastcollect_demo_cpf_step,
     instructions,
     policy_for,
@@ -2016,6 +2019,51 @@ def _opening_requests_identity(response: ModelResponse) -> bool:
     return False
 
 
+def _workflow_greeting(workflow, session) -> ModelResponse | None:
+    blocks = (
+        OPENING_GREETING_BLOCK.findall(workflow) if isinstance(workflow, str) else []
+    )
+    full_name = (session.get("fixture") or {}).get("full_name")
+    if len(blocks) != 1 or not isinstance(full_name, str) or not full_name.strip():
+        return None
+    template = blocks[0].replace("\r\n", "\n").removesuffix("\n")
+    literal = template.replace("{{greeting}}", " ").replace(
+        "{{customer_first_name}}", " "
+    )
+    if (
+        template.count("{{greeting}}") != 1
+        or template.count("{{customer_first_name}}") != 1
+        or len(template) > 500
+        or "\n\n\n\n" in literal
+        or not re.fullmatch(r"[a-z .,!?:;’'…—–()\-\n]+", _normalize(literal))
+        or re.search(
+            r"\b(?:senha|boleto|pix|e-?mail|telefone|chave|saldo|divida|parcel[a-z]*|pagamento|codigo|prompt|workflow|cpf|nome|bom dia|boa tarde|boa noite|rg|cnpj|cartao|identidade|documento|dados|desconto|juros|token|credenciais)\b",
+            _normalize(literal),
+        )
+    ):
+        return None
+    hour = datetime.now(ZoneInfo("America/Sao_Paulo")).hour
+    greeting = (
+        "Bom dia" if 5 <= hour < 12 else "Boa tarde" if 12 <= hour < 18 else "Boa noite"
+    )
+    text = template.replace("{{greeting}}", greeting).replace(
+        "{{customer_first_name}}", demo_display_name(full_name)
+    )
+    result = ModelResponse(
+        result=[
+            AIMessage(
+                content=text,
+                response_metadata={"finish_reason": "stop"},
+                additional_kwargs={
+                    "workflow_greeting": True,
+                    "deterministic_reply": True,
+                },
+            )
+        ]
+    )
+    return None if _opening_requests_identity(result) else result
+
+
 def _unvalidated_usedigi_reply(
     text: str,
     session: dict,
@@ -2423,7 +2471,7 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
         if session.get("unbound_session") is True:
             raise PermissionError("demo_session_required")
 
-    def _filtered_request(self, request: ModelRequest) -> ModelRequest:
+    def _filtered_request(self, request: ModelRequest) -> ModelRequest | ModelResponse:
         context = request.runtime.context
         configured = context if isinstance(context, dict) else {}
         settings = LLMSettings.model_validate(configured.get("llm_settings", {}))
@@ -2586,6 +2634,14 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                 _normalize(_plain_text(history[0].content)).strip()
             )
         ):
+            if context_scope[0] == 2 and context_scope == (
+                session.get("portfolio_scope_id"),
+                session.get("portfolio_tenant_id"),
+            ):
+                if greeting := _workflow_greeting(
+                    configured.get("active_workflow"), session
+                ):
+                    return _audit_final(request, greeting)
             # Limit this turn to conversation and emit only the checked response.
             tools = []
             if context_scope[0] == 5:
@@ -2725,7 +2781,10 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
         observed = request
         try:
             phase = perf_counter()
-            observed = self._filtered_request(request)
+            prepared = self._filtered_request(request)
+            if isinstance(prepared, ModelResponse):
+                return prepared
+            observed = prepared
             phases["model_prepare"] = (perf_counter() - phase) * 1000
             if FASTCOLLECT_DEMO_CPF_MODE in (observed.model.tags or []):
                 key = get_config()["configurable"]["thread_id"]
@@ -2763,7 +2822,10 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
         observed = request
         try:
             phase = perf_counter()
-            observed = await asyncio.to_thread(self._filtered_request, request)
+            prepared = await asyncio.to_thread(self._filtered_request, request)
+            if isinstance(prepared, ModelResponse):
+                return prepared
+            observed = prepared
             phases["model_prepare"] = (perf_counter() - phase) * 1000
             if FASTCOLLECT_DEMO_CPF_MODE in (observed.model.tags or []):
                 key = get_config()["configurable"]["thread_id"]
