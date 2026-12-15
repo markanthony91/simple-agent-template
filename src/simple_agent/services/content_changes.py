@@ -6,6 +6,7 @@ import os
 import re
 
 from simple_agent.services import quote_edits as edits
+from simple_agent.services.workflow_phrases import apply_phrase
 
 
 class Refused(ValueError):
@@ -99,9 +100,13 @@ def identity(record, assistant_id):
     return {"assistant_id": assistant_id, "tenant_id": tenant, "scope_id": 2}
 
 
-def _proposal(db, data, record, state):
+def _edited_workflow(db, data, record, state):
     thread = db.execute(
         """SELECT t.thread_id::text, t.metadata,
+                  split_part(trim(s.state #>> '{fixture,full_name}'), ' ', 1) AS first_name,
+                  s.state #>> '{fixture,creditor_name}' AS creditor,
+                  s.state #>> '{fixture,debt,due_date}' AS due_date,
+                  s.state #>> '{fixture,debt,current_amount}' AS amount,
                   encode(sha256(convert_to(t.instruction_snapshot->>'active_workflow','UTF8')), 'hex') AS workflow_sha256
            FROM langgraph.oss_threads t JOIN runtime.sessions s ON s.id=t.thread_id::text
            WHERE t.thread_id=%s AND t.metadata->>'assistant_id'=%s
@@ -125,8 +130,17 @@ def _proposal(db, data, record, state):
         if msg.type == "tool" and msg.name == "generate_payment_offer":
             item.update(name=msg.name, content=msg.content)
         elif msg.type == "ai":
+            content = msg.content
+            if isinstance(content, list):
+                content = "".join(
+                    part["text"]
+                    for part in content
+                    if isinstance(part, dict)
+                    and part.get("type") == "text"
+                    and isinstance(part.get("text"), str)
+                )
             item.update(
-                content=msg.content,
+                content=content,
                 tool_calls=bool(msg.tool_calls),
                 additional_kwargs=msg.additional_kwargs,
             )
@@ -134,9 +148,7 @@ def _proposal(db, data, record, state):
     thread["values"] = {"messages": evidence}
     try:
         fields = edits.portal_phrase(data, thread)
-        result = edits.apply_quote(
-            thread, record, thread_id=data["thread_id"], **fields
-        )
+        result = apply_phrase(thread, record, thread_id=data["thread_id"], **fields)
         if len(result.encode()) > 250_000:
             raise Refused("protected_fields", 422)
         return result
@@ -186,7 +198,7 @@ def process(db, assistant_id, data, state, save):
             or sources.get("active_workflow", "local") != "local"
         ):
             raise Refused("global_workflow", 409)
-        workflow = _proposal(db, data, record, state)
+        workflow = _edited_workflow(db, data, record, state)
         changed = workflow != context["active_workflow"]
         version = record["version"] + int(changed)
         if changed:

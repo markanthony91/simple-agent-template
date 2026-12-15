@@ -18,7 +18,9 @@ from simple_agent.services.payment_quote import workflow_payment_preview
 
 # Valid wire shape, opaque to the Runtime. Real encryption is tested in the Central.
 SEAL = "A" * 16 + "." + "B" * 22 + "==." + "C" * 44
-WORKFLOW = """### Etapa 13
+WORKFLOW = """### Etapa 2
+- **Saudação:** `Olá, {{customer_first_name}}! Como posso ajudar?`
+### Etapa 13
 ```cash-quote
 Hoje via {{payment_method}} o total é de {{total_amount}}.
 Vamos continuar?
@@ -57,7 +59,7 @@ def database():
         }
 
 
-def seed(kind):
+def seed(kind, *, greeting=False):
     tenant, assistant, thread, source, message = [str(uuid4()) for _ in range(5)]
     session = uuid4().hex
     context = {
@@ -108,6 +110,12 @@ def seed(kind):
             },
         ),
     ]
+    if greeting:
+        text = "Olá, Lia! Como posso ajudar?"
+        messages = [
+            HumanMessage(id=source, content="Oi"),
+            AIMessage(id=message, content=[{"type": "text", "text": text}]),
+        ]
     with rt._dedicated_db() as db, db.transaction():
         db.execute(
             "INSERT INTO langgraph.legacy_assistants (assistant_id,graph_id,record,source_sha256,hostname) VALUES (%s,'agent',%s,'synthetic','test')",
@@ -121,6 +129,11 @@ def seed(kind):
             "INSERT INTO runtime.sessions(id,tenant_id,portfolio_id,state) VALUES (%s,%s,'2','{}')",
             (thread, tenant),
         )
+        if greeting:
+            db.execute(
+                "UPDATE runtime.sessions SET state=%s WHERE id=%s",
+                (Jsonb({"fixture": {"full_name": "Lia Teste"}}), thread),
+            )
         rt._pinned_instruction_context(db, thread, context)
         graph = copy.copy(rt.agent_graph)
         graph.checkpointer = rt.OrderedPostgresSaver(db)
@@ -304,3 +317,37 @@ def test_private_route_and_scope_gate(database, monkeypatch):
     monkeypatch.delenv("CONTENT_CHANGES_ENABLED")
     assert c.get(url).status_code == 404
     assert c.post(url, json=b).status_code == 404
+
+
+def test_workflow_phrase_without_offer(database):
+    base, body, _ = seed("cash", greeting=True)
+    url = base + "/content-changes"
+    client = TestClient(rt.app, headers=database)
+    before = client.get(base).json()["context"]
+    body["rewritten"] = "Olá, Lia! Em que posso ajudar hoje?"
+    for patch, status in [
+        ({"session_id": uuid4().hex}, 422),
+        ({"scope_id": 5}, 400),
+        ({"message_id": str(uuid4())}, 422),
+        ({"rewritten": "Olá, Eva! Em que posso ajudar hoje?"}, 422),
+        ({"rewritten": "Olá, Lia! Você aceita o desconto?"}, 422),
+    ]:
+        assert client.post(url, json={**body, **patch}).status_code == status
+    assert client.get(base).json()["version"] == 1
+    body.pop("message_id")
+    assert client.post(url, json=body).json()["version"] == 2
+    assert client.post(url, json=body).json()["replayed"]
+    current = client.get(base).json()
+    assert current["context"] == {
+        **before,
+        "active_workflow": WORKFLOW.replace(
+            "Como posso ajudar?", "Em que posso ajudar hoje?"
+        ),
+    }
+    assert "Lia" not in current["context"]["active_workflow"]
+    assert (
+        client.post(
+            url, json={**body, "request_key": uuid4().hex * 2, "version": 2}
+        ).json()["detail"]
+        == "missing_origin"
+    )

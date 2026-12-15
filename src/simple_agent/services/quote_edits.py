@@ -1,4 +1,4 @@
-"""Apply the portal's final wording only to a verified scope-2 quote."""
+"""Apply the portal's final wording to verified scope-2 Workflow messages."""
 
 import json
 import re
@@ -6,6 +6,7 @@ import unicodedata
 from hashlib import sha256
 from uuid import UUID
 
+from simple_agent.delivery_segments import split_reply_for_delivery
 from simple_agent.prompt_loader import CASH_QUOTE_BLOCK, INSTALLMENT_QUOTE_BLOCK
 from simple_agent.services.payment_quote import (
     _QUOTE_PLACEHOLDER,
@@ -15,7 +16,7 @@ from simple_agent.services.payment_quote import (
 
 
 class Clarify(ValueError):
-    """The requested text cannot be safely tied to the current proposal."""
+    """The requested text cannot be safely tied to the current Workflow."""
 
 
 class MissingOrigin(Clarify):
@@ -99,7 +100,7 @@ def _whole_tone(instruction):
 
 
 def portal_phrase(data, thread):
-    """An omitted message id requires a unique, complete assistant answer."""
+    """Without an id require a complete answer or a unique public delivery segment."""
     fields = {k: data[k] for k in ("version", "original", "rewritten")}
     if "message_id" in data:
         fields["message_id"] = data["message_id"]
@@ -107,7 +108,16 @@ def portal_phrase(data, thread):
         matches = [
             m.get("id")
             for m in thread["values"]["messages"]
-            if m["type"] == "ai" and m.get("content") == data["original"]
+            if m["type"] == "ai"
+            and isinstance(m.get("content"), str)
+            and not m.get("tool_calls")
+            and (
+                m["content"] == data["original"]
+                or (
+                    not m.get("additional_kwargs", {}).get("deterministic_reply")
+                    and data["original"] in split_reply_for_delivery(m["content"])
+                )
+            )
         ]
         if not matches or not matches[0]:
             raise MissingOrigin
@@ -212,7 +222,7 @@ def replace_quote(workflow, kind, original, rewritten, *, whole_tone=False):
 
 
 _ORIGIN = (
-    "Não foi possível confirmar a origem desta resposta. Selecione uma proposta atual."
+    "Não foi possível confirmar a origem desta resposta. Selecione uma mensagem atual."
 )
 
 
@@ -223,8 +233,8 @@ def valid_uuid(text):
         return False
 
 
-def _verified(thread, assistant, thread_id, message_id, version):
-    """Require the same evidence as a scope-2 deterministic payment preview."""
+def verified_message(thread, assistant, thread_id, message_id, version):
+    """Shared ownership, revision and checkpoint checks for any public wording."""
     try:
         meta = thread["metadata"]
         context = assistant["context"]
@@ -255,12 +265,29 @@ def _verified(thread, assistant, thread_id, message_id, version):
         messages = thread["values"]["messages"]
         [i] = [i for i, m in enumerate(messages) if m.get("id") == message_id]
         ai = messages[i]
+        if (
+            ai["type"] == "ai"
+            and not ai.get("tool_calls")
+            and isinstance(ai.get("content"), str)
+            and any(m["type"] == "human" for m in messages[:i])
+        ):
+            return workflow, messages, i
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        pass
+    raise MissingOrigin(_ORIGIN)
+
+
+def _verified(thread, assistant, thread_id, message_id, version):
+    workflow, messages, i = verified_message(
+        thread, assistant, thread_id, message_id, version
+    )
+    context = assistant["context"]
+    try:
+        ai = messages[i]
         attrs = ai["additional_kwargs"]
         tool = messages[i - 1]
         if not (
             i >= 2
-            and ai["type"] == "ai"
-            and not ai.get("tool_calls")
             and attrs["deterministic_reply"] is True
             and tool["type"] == "tool"
             and tool["name"] == "generate_payment_offer"
@@ -315,7 +342,20 @@ def apply_rendered(
     )
     if not rendered or rendered.replace(marker, "") != message_text:
         raise MissingOrigin
-    pieces = rendered.split(marker)
+    selected, final = restore_fields(
+        template, rendered.split(marker), message_text, original, rewritten
+    )
+    return replace_quote(
+        workflow,
+        kind,
+        selected,
+        final,
+        whole_tone=whole_tone and original == message_text,
+    )
+
+
+def restore_fields(template, pieces, message_text, original, rewritten):
+    """Recover placeholders from their exact positions in the trusted rendering."""
     start = message_text.index(original)
     end = start + len(original)
     raw, final = [], []
@@ -339,13 +379,7 @@ def apply_rendered(
     selected = original
     for left, right, field in reversed(raw):
         selected = selected[:left] + field + selected[right:]
-    return replace_quote(
-        workflow,
-        kind,
-        selected,
-        "".join(final),
-        whole_tone=whole_tone and original == message_text,
-    )
+    return selected, "".join(final)
 
 
 def apply_quote(
