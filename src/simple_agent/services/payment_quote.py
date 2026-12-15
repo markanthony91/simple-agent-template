@@ -28,13 +28,15 @@ def brl(value: Any) -> str:
     return f"R$ {whole.replace(',', '.')},{cents}"
 
 
-def installment_lines(offer: dict) -> list[str]:
+def installment_lines(
+    offer: dict, *, entry: str = "Entrada", installment: str = "parcela"
+) -> list[str]:
     lines = []
     for index, amount in enumerate(offer["installment_schedule"], 1):
         label = (
-            "Entrada (1ª parcela)"
+            f"{entry} (1ª {installment})"
             if index == 1 and Decimal(offer.get("down_payment_amount", "0")) > 0
-            else f"{index}ª parcela"
+            else f"{index}ª {installment}"
         )
         lines.append(f"{label}: {brl(amount)}")
     return lines

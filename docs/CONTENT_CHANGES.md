@@ -156,8 +156,30 @@ linha entre os trechos, com até duas linhas em branco na mesma mensagem.
 Mantenha `{{discount_details}}` e `{{installment_schedule}}` em linhas
 próprias. O Runtime remove essas linhas quando não há desconto ou
 parcelamento. Se houver entrada, ela integra o cronograma exato da oferta.
-O aviso ocupa uma linha com “Apenas demonstração” ou “Esta simulação não
-gera cobrança nem pagamento real”, com ponto final opcional.
+
+Desde a versão 0.25.1, o aviso é opcional e pode aparecer em qualquer
+posição. Você pode escrever “Só para ilustrar”, “apenas demo” ou “Obrigado
+por conversar com a gente!”. Ao remover a linha, mantenha no máximo três
+quebras de linha entre os demais trechos. Os oito campos dinâmicos seguem
+obrigatórios. O Runtime usa o resumo padrão quando identifica uma
+contradição explícita como “Não é uma simulação” ou “Pagamento real”.
+
+A versão 0.25.1 também aceita um bloco opcional de rótulos. Por exemplo,
+para exibir “Sinal (1ª prestação)” no cronograma quando há entrada,
+use o bloco abaixo.
+
+```agreement-labels
+{"schedule":"Condições","installment":"prestação","entry":"Sinal","discount":"Abatimento"}
+```
+
+Forneça um objeto JSON em uma linha. Cada chave é opcional e aparece no
+máximo uma vez. Os padrões são `schedule` (Parcelamento), `installment`
+(parcela), `entry` (Entrada) e `discount` (Desconto). Cada valor segue as
+regras do texto literal, tem de 1 a 100 caracteres e fica em uma linha sem
+espaços nas extremidades. Se o bloco estiver duplicado, tiver chave
+desconhecida ou for inválido, todos os rótulos voltam ao padrão. O restante
+do resumo continua personalizado. O Runtime mantém a ordem, a numeração,
+os valores e os percentuais do acordo.
 
 O texto literal não deve conter números, valores ou instruções internas.
 Deixe o canal e a modalidade nas variáveis correspondentes. O campo

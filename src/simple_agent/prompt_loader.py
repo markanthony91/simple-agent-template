@@ -22,6 +22,10 @@ AGREEMENT_EMAIL_BLOCK = re.compile(
     r"^```agreement-email-request[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
     re.MULTILINE | re.DOTALL,
 )
+AGREEMENT_LABELS_BLOCK = re.compile(
+    r"^```agreement-labels[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def _read_text(path: Path) -> str:
@@ -53,6 +57,7 @@ def load_agent_prompt(
         CASH_QUOTE_BLOCK,
         AGREEMENT_SUMMARY_BLOCK,
         AGREEMENT_EMAIL_BLOCK,
+        AGREEMENT_LABELS_BLOCK,
     ):
         active = block.sub("", active)
     active = active.strip()
