@@ -818,6 +818,7 @@ def test_agreement_workflow_only_after_real_tool_commit(isolated, cash):
         AGREEMENT,
         EMAIL_BLOCK,
         EMAIL_REQUEST,
+        label_block,
     )
 
     terms = (
@@ -835,7 +836,13 @@ def test_agreement_workflow_only_after_real_tool_commit(isolated, cash):
         quote_request("proposal", **terms),
         context={
             "portfolio_context": {"scope_id": 2, "tenant_id": TENANT},
-            "active_workflow": quote + "\n" + AGREEMENT + EMAIL_BLOCK,
+            "active_workflow": quote
+            + "\n"
+            + AGREEMENT
+            + EMAIL_BLOCK
+            + label_block(
+                '{"boleto_code":"Código do boleto:","pix_code":"Código PIX:"}'
+            ),
         },
     )
     preview = turn(
@@ -844,6 +851,8 @@ def test_agreement_workflow_only_after_real_tool_commit(isolated, cash):
         else "Quero parcelar em três vezes no boleto"
     )
     assert "Apenas demonstração" not in preview[-1].content
+    assert "Código do boleto:" not in preview[-1].content
+    assert "Código PIX:" not in preview[-1].content
     assert "agreement_summary_fields" not in preview[-1].additional_kwargs
     assert_no_financial_action(KEY)
 
@@ -855,6 +864,8 @@ def test_agreement_workflow_only_after_real_tool_commit(isolated, cash):
     )
     fields = final[-1].additional_kwargs["agreement_summary_fields"]
     assert fields["payment_code"] == result["payment"]["payment_code"]
+    expected = "Código PIX:" if cash else "Código do boleto:"
+    assert f"{expected} {fields['payment_code']}" in final[-1].content.splitlines()
     assert fields["total_amount"] == payment_quote.brl(
         result["offer"]["negotiated_amount"]
     )

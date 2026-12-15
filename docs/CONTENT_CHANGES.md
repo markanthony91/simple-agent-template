@@ -181,6 +181,22 @@ desconhecida ou for inválido, todos os rótulos voltam ao padrão. O restante
 do resumo continua personalizado. O Runtime mantém a ordem, a numeração,
 os valores e os percentuais do acordo.
 
+Desde a versão 0.26.3, para trocar “Código da simulação:” por “Código do
+boleto:” apenas quando a forma de pagamento for boleto, acrescente
+`boleto_code` ao mesmo objeto. Se não houver outros rótulos, use este bloco.
+
+```agreement-labels
+{"boleto_code":"Código do boleto:"}
+```
+
+A chave opcional `pix_code` funciona da mesma forma para PIX. O valor de cada
+chave inclui a pontuação e pode citar somente o próprio meio de pagamento.
+Mantenha no resumo a linha genérica `Código da simulação: {{payment_code}}`
+com um espaço antes do campo. O Runtime só substitui o rótulo quando a linha
+contém apenas o texto e esse campo, sem sufixo. O método e o código vêm
+do acordo criado. Se não houver rótulo específico para o método, vale o texto
+genérico do resumo. Para reverter, remova a chave do objeto.
+
 O texto literal não deve conter números, valores ou instruções internas.
 Deixe o canal e a modalidade nas variáveis correspondentes. O campo
 `{{next_step}}` usa o pedido de e-mail somente se o serviço ainda não

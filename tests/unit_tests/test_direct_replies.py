@@ -768,3 +768,85 @@ def test_summary_labels_do_not_apply_to_other_scopes(agreed):
     result = agreed(AGREEMENT + LABELS, scope=5)
     assert result.content == agreed(AGREEMENT, scope=5).content
     assert "agreement_summary_fields" not in result.additional_kwargs
+
+
+@pytest.mark.parametrize(
+    "method,changes,expected",
+    [
+        ("boleto", {"boleto_code": "Código do boleto:"}, "Código do boleto:"),
+        ("pix", {"boleto_code": "Código do boleto:"}, "Código da simulação:"),
+        ("pix", {"pix_code": "Código PIX:"}, "Código PIX:"),
+        ("boleto", {"pix_code": "Código PIX:"}, "Código da simulação:"),
+        ("pix", {"pix_code": "Identificador —"}, "Identificador —"),
+        ("boleto", {"boleto_code": "A" * 100}, "A" * 100),
+    ],
+)
+def test_summary_code_label_is_for_the_actual_method_only(
+    agreed, method, changes, expected
+):
+    payload = payment_result()
+    payload["payment"].update(method=method, payment_code=f"DUMMY-{method.upper()}-ABC")
+    if method == "pix":
+        payload["offer"]["payment_type"] = "cash"
+    baseline = agreed(AGREEMENT, payload)
+    custom = AGREEMENT + label_block(json.dumps(changes))
+    result = agreed(custom.replace("\n", "\r\n"), payload)
+    assert result.content == baseline.content.replace("Código da simulação:", expected)
+    assert result.additional_kwargs == baseline.additional_kwargs
+    assert (
+        f"{expected} {payload['payment']['payment_code']}"
+        in result.content.splitlines()
+    )
+    assert load_agent_prompt(workflow="Orientação\n" + custom) == load_agent_prompt(
+        workflow="Orientação"
+    )
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("boleto_code", "Código PIX:"),
+        ("pix_code", "Código do boleto:"),
+        ("boleto_code", "PIX ou boleto:"),
+        ("pix_code", "PIX à vista:"),
+        ("boleto_code", "Boleto parcelado:"),
+        ("boleto_code", "Boleto real:"),
+        ("pix_code", "PIX real:"),
+        ("pix_code", "PIX enviado:"),
+        ("pix_code", "E-mail PIX:"),
+        ("boleto_code", "{{payment_code}}"),
+        ("boleto_code", "Código 4:"),
+        ("pix_code", "A" * 101),
+        ("boleto_code", "Boleto: "),
+        ("pix_code", "PIX\nCódigo:"),
+    ],
+)
+def test_invalid_specific_code_label_ignores_entire_labels_block(agreed, key, value):
+    labels = {"schedule": "Condições", key: value}
+    result = agreed(AGREEMENT + label_block(json.dumps(labels)))
+    assert result.content == agreed(AGREEMENT).content
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "{{payment_code}}",
+        "Código:  {{payment_code}}",
+        "Código: {{payment_code}}.",
+        "Código: {{payment_code}} da simulação",
+        "{{payment_method}} — código: {{payment_code}}",
+    ],
+)
+def test_summary_code_label_requires_a_standalone_label_and_field(agreed, line):
+    doc = AGREEMENT.replace("Código da simulação: {{payment_code}}", line)
+    if "{{payment_method}}" in line:
+        doc = doc.replace("Método: {{payment_method}}\n", "")
+    result = agreed(doc + label_block('{"boleto_code":"Código do boleto:"}'))
+    assert "agreement_summary_fields" in result.additional_kwargs
+    assert result.content == agreed(doc).content
+
+
+def test_summary_code_label_does_not_affect_other_scopes_or_tenants(agreed):
+    doc = AGREEMENT + label_block('{"boleto_code":"Código do boleto:"}')
+    for options in [{"scope": 5}, {"tenant": "other"}]:
+        assert agreed(doc, **options).content == agreed(AGREEMENT, **options).content
