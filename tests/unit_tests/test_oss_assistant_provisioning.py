@@ -9,6 +9,7 @@ from simple_agent import oss_runtime
 class FakeDB:
     def __init__(self):
         self.records = []
+        self.versions = []
 
     def __enter__(self):
         return self
@@ -23,6 +24,9 @@ class FakeDB:
         self.query = query
         self.params = params
         if query.startswith("SELECT pg_advisory"):
+            self.rows = []
+        elif query.startswith("INSERT INTO langgraph.oss_assistant_versions"):
+            self.versions.append(params[2].obj)
             self.rows = []
         elif query.startswith("INSERT INTO langgraph.legacy_assistants"):
             self.records.append(params[2].obj)
@@ -80,6 +84,8 @@ def test_create_search_and_repeat_are_scoped_and_idempotent(monkeypatch):
     assert created.json()["version"] == 1
     assert created.json()["metadata"] == metadata
     assert len(db.records) == 2
+    assert db.versions == [{**created.json(), "version_audit": {"changed_fields": []}}]
+    assert "version_audit" not in db.records[-1]
     repeated = client.post("/assistants", json=payload, headers=headers)
     assert repeated.json()["assistant_id"] == created.json()["assistant_id"]
     assert len(db.records) == 2
@@ -98,6 +104,7 @@ def test_create_search_and_repeat_are_scoped_and_idempotent(monkeypatch):
     )
     assert [item["assistant_id"] for item in other.json()] == [existing["assistant_id"]]
     assert db.records[0] == existing
+    assert len(db.versions) == 1
 
 
 def test_create_rejects_unscoped_or_mismatched_assistant(monkeypatch):

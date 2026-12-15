@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
@@ -242,10 +243,11 @@ def test_only_the_authenticated_fastcollect_demo_keeps_a_matching_principal(
     from simple_agent.services.simulator_store import DEFAULT_FIXTURE
 
     db = FakeDB()
+    original_debt = DEFAULT_FIXTURE["debt"].copy()
     simulator = SimpleNamespace(
         exists=lambda: True,
         load=lambda: {
-            **DEFAULT_FIXTURE,
+            **deepcopy(DEFAULT_FIXTURE),
             "fastcollect_demo_principal_balance": "1200.00",
         },
     )
@@ -278,6 +280,7 @@ def test_only_the_authenticated_fastcollect_demo_keeps_a_matching_principal(
     principal = state["fixture"]["debt"].get("principal_balance")
     assert principal == ("1200.00" if expected else None)
     assert "fastcollect_demo_principal_balance" not in state["fixture"]
+    assert DEFAULT_FIXTURE["debt"] == original_debt
 
 
 @pytest.mark.parametrize("name_provided,display", [(True, "Lia"), (False, "CLIENTE")])
