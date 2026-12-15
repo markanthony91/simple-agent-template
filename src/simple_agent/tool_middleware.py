@@ -2023,7 +2023,7 @@ def _workflow_greeting(workflow, session) -> ModelResponse | None:
     blocks = (
         OPENING_GREETING_BLOCK.findall(workflow) if isinstance(workflow, str) else []
     )
-    full_name = session["fixture"].get("full_name")
+    full_name = (session.get("fixture") or {}).get("full_name")
     if len(blocks) != 1 or not isinstance(full_name, str) or not full_name.strip():
         return None
     template = blocks[0].replace("\r\n", "\n").removesuffix("\n")
@@ -2037,7 +2037,7 @@ def _workflow_greeting(workflow, session) -> ModelResponse | None:
         or "\n\n\n\n" in literal
         or not re.fullmatch(r"[a-z .,!?:;’'…—–()\-\n]+", _normalize(literal))
         or re.search(
-            r"\b(?:senha|boleto|pix|e-?mail|telefone|chave|saldo|divida|parcela|pagamento|codigo|prompt|workflow|cpf|nome|bom dia|boa tarde|boa noite)\b",
+            r"\b(?:senha|boleto|pix|e-?mail|telefone|chave|saldo|divida|parcel[a-z]*|pagamento|codigo|prompt|workflow|cpf|nome|bom dia|boa tarde|boa noite|rg|cnpj|cartao|identidade|documento|dados|desconto|juros|token|credenciais)\b",
             _normalize(literal),
         )
     ):
@@ -2053,6 +2053,7 @@ def _workflow_greeting(workflow, session) -> ModelResponse | None:
         result=[
             AIMessage(
                 content=text,
+                response_metadata={"finish_reason": "stop"},
                 additional_kwargs={
                     "workflow_greeting": True,
                     "deterministic_reply": True,

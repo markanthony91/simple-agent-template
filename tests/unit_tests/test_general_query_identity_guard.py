@@ -347,6 +347,8 @@ def test_workflow_greeting_uses_local_time_and_preserves_breaks(
         + "Tudo bem? É um prazer falar com você! Como posso te ajudar hoje?"
     )
     assert msg.additional_kwargs["workflow_greeting"]
+    assert msg.response_metadata["finish_reason"] == "stop"
+    assert msg.additional_kwargs["deterministic_reply"] is True
     assert "response_audit" in msg.additional_kwargs
     assert not opening_session.get("identity_verified")
 
