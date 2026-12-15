@@ -523,11 +523,11 @@ def _email_context(state: dict, payment: dict, agreement: dict) -> dict[str, str
 
 
 def _email_plan(
-    context: dict[str, str], scope_id: int = 1
+    context: dict[str, str], scope_id: int = 1, *, timeout: int = 5
 ) -> tuple[dict, dict[str, str]]:
     catalog = request_json(
         "/api/engine/v1/channels",
-        timeout=5,
+        timeout=timeout,
         **({"scope_id": scope_id} if scope_id > 1 else {}),
     )
     channels = catalog.get("channels")
@@ -563,6 +563,35 @@ def _email_plan(
     return catalog, {name: context[name] for name in required}
 
 
+def _portfolio_voice_dispatch(payload: dict, status_only: bool) -> dict:
+    """The original send and its read-only lookup must have the same hash."""
+    path = "/api/engine/v1/dispatch"
+    attempts = (True,) if status_only else (False, True)
+    for lookup in attempts:
+        try:
+            result = request_json(
+                path + ("/status" if lookup else ""),
+                payload,
+                scope_id=payload["scope_id"],
+                timeout=2 if lookup else 12,
+            )
+        except ChannelConsoleError as exc:
+            if lookup:
+                return {"status": "unknown", "code": exc.code}
+            if exc.outcome_unknown or exc.code in {
+                "channel_console_invalid_response",
+                "channel_console_http_408",
+            }:
+                continue
+            raise
+        if all(
+            result.get(key) == payload[key]
+            for key in ("request_id", "decision_id", "channel")
+        ) and result.get("status") in ("accepted", "failed"):
+            return result
+    return {"status": "unknown", "code": "voice_email_unconfirmed"}
+
+
 def _dispatch_email(
     catalog: dict,
     values: dict[str, str],
@@ -570,25 +599,32 @@ def _dispatch_email(
     request_id: str,
     decision_id: str,
     scope_id: int = 1,
+    *,
+    recover: bool = False,
+    status_only: bool = False,
 ) -> dict:
     channel = next(item for item in catalog["channels"] if item["channel"] == "email")
+    payload = {
+        "dry_run": False,
+        "request_id": request_id,
+        "decision_id": decision_id,
+        "scope_id": catalog["scope_id"],
+        "scope_revision": catalog["scope_revision"],
+        "channel": "email",
+        "template_id": channel["template_id"],
+        "template_revision": channel["template_revision"],
+        "to": address,
+        "values": values,
+    }
     try:
-        result = request_json(
-            "/api/engine/v1/dispatch",
-            {
-                "dry_run": False,
-                "request_id": request_id,
-                "decision_id": decision_id,
-                "scope_id": catalog["scope_id"],
-                "scope_revision": catalog["scope_revision"],
-                "channel": "email",
-                "template_id": channel["template_id"],
-                "template_revision": channel["template_revision"],
-                "to": address,
-                "values": values,
-            },
-            **({"scope_id": scope_id} if scope_id > 1 else {}),
-        )
+        if recover or status_only:
+            result = _portfolio_voice_dispatch(payload, status_only)
+        else:
+            result = request_json(
+                "/api/engine/v1/dispatch",
+                payload,
+                **({"scope_id": scope_id} if scope_id > 1 else {}),
+            )
         return {
             "sent": result.get("status") == "accepted",
             "status": result.get("status")
@@ -635,6 +671,7 @@ def send_voice_demo_email(
     *,
     scope_id: int = 1,
     product: str = "cartao_de_credito",
+    status_only: bool = False,
 ) -> dict:
     """Send the voice DEMO values directly, without identity or session lookup."""
     if not contact_name.strip() or not creditor.strip():
@@ -684,8 +721,14 @@ def send_voice_demo_email(
         "is_simulation": "true",
     }
     try:
-        catalog, values = _email_plan(context, scope_id)
+        catalog, values = _email_plan(
+            context, scope_id, timeout=3 if scope_id > 1 else 5
+        )
     except ChannelConsoleError as exc:
+        if status_only:
+            return {"sent": False, "status": "unknown", "code": exc.code}
+        if scope_id > 1:
+            return {"sent": False, "reason": exc.code, "dispatch_started": False}
         return {"sent": False, "reason": exc.code}
     result = _dispatch_email(
         catalog,
@@ -694,6 +737,8 @@ def send_voice_demo_email(
         str(uuid5(NAMESPACE_URL, f"voice-demo:{fingerprint}")),
         str(uuid5(NAMESPACE_URL, f"voice-demo-decision:{fingerprint}")),
         scope_id,
+        recover=scope_id > 1,
+        status_only=status_only,
     )
     return {
         **result,
