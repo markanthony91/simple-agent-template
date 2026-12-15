@@ -209,6 +209,9 @@ Use uma ocorrência na Etapa 2 e remova a redação fixa concorrente para esse c
 Tudo bem? Como posso te ajudar hoje?
 ```
 
+Para reconhecer o cumprimento no escopo 2, o Runtime trata espaços repetidos,
+tabulações e quebras de linha como um espaço. A mensagem original permanece
+no histórico e as quebras do modelo de resposta são preservadas.
 O Runtime preenche horário de São Paulo (05h, 12h e 18h) e primeiro nome.
 Preserva até duas linhas vazias e entrega uma mensagem única para o editor.
 O portal deve exibir o texto recebido sem prefixo próprio. A saudação não

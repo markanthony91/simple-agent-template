@@ -2059,6 +2059,13 @@ def _opening_requests_identity(response: ModelResponse) -> bool:
     return False
 
 
+def _is_greeting_only(text: str, scope_id: int) -> bool:
+    normalized = _normalize(text).strip()
+    if scope_id == 2:
+        normalized = " ".join(normalized.split())
+    return GREETING_ONLY.fullmatch(normalized) is not None
+
+
 def _workflow_greeting(workflow, session) -> ModelResponse | None:
     blocks = (
         OPENING_GREETING_BLOCK.findall(workflow) if isinstance(workflow, str) else []
@@ -2682,9 +2689,7 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             and not unbound
             and len(history) == 1
             and history[0].type == "human"
-            and GREETING_ONLY.fullmatch(
-                _normalize(_plain_text(history[0].content)).strip()
-            )
+            and _is_greeting_only(_plain_text(history[0].content), context_scope[0])
         ):
             if context_scope[0] == 2 and context_scope == (
                 session.get("portfolio_scope_id"),
