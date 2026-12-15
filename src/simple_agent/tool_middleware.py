@@ -2020,6 +2020,21 @@ def _workflow_identity_request(runtime, session: dict) -> str | None:
     return template.replace("{{customer_first_name}}", name)
 
 
+def _identity_intro_spacing(text: str, layout: str) -> str | None:
+    # Apply only the separator after the same form name, never copy the
+    # model's generated question into the workflow.
+    first, _, rest = layout.partition(".")
+    name = first.split(", ", 1)[1]
+    intro, _, body = text.partition(".")
+    if intro not in (first, "Claro, " + name):
+        return None
+    question = body.lstrip()
+    normalized = _normalize(question)
+    if not CPF_FIRST3_REQUEST.search(normalized) or IDENTITY_NEGATION.search(normalized):
+        return None
+    return intro + "." + rest[: len(rest) - len(rest.lstrip())] + question
+
+
 def _latest_human_text(request: ModelRequest) -> str:
     messages = request.state.get("messages", request.messages)
     for message in reversed(messages):
@@ -2399,6 +2414,13 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
                 message.content = identity_request
                 message.additional_kwargs.update(
                     workflow_identity_request=True, deterministic_reply=True
+                )
+            elif identity_request and (
+                formatted := _identity_intro_spacing(message.content, identity_request)
+            ):
+                message.content = formatted
+                message.additional_kwargs.update(
+                    workflow_identity_intro=True, deterministic_reply=True
                 )
             message.content = _with_demo_cpf_hint(message.content, session)
             if closed:
