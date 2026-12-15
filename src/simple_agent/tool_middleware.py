@@ -28,7 +28,7 @@ from langchain_core.messages import (
 )
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
-from simple_agent.prompt_loader import OPENING_GREETING_BLOCK
+from simple_agent.prompt_loader import IDENTITY_REQUEST_BLOCK, OPENING_GREETING_BLOCK
 from simple_agent.services import negotiation_presentation, payment_quote
 from simple_agent.services.demo_summary import demo_summary_reply
 from simple_agent.services.agreement_summary import (
@@ -133,6 +133,18 @@ NAME_REQUEST = re.compile(
     r"(?:informar|dizer|confirmar|passar).{0,100}(?:seu nome|nome completo))"
 )
 FORM_GREETING = "form_greeting"
+BUFFERED_IDENTITY_REQUEST = "buffered_identity_request"
+_CPF_SENTENCES = (
+    "Para consultar sua dívida, preciso validar sua identidade.",
+    "Informe apenas os 3 primeiros dígitos do seu CPF.",
+)
+CPF_CONSULTATION_REPLY = " ".join(_CPF_SENTENCES)
+_IDENTITY_LAYOUT = re.compile(
+    r"(?: |\n{1,3})".join(
+        re.escape(sentence)
+        for sentence in ("Posso te ajudar com isso, {{customer_first_name}}.", *_CPF_SENTENCES)
+    )
+)
 FASTCOLLECT_DEMO_CPF_MODE = "fastcollect_demo_cpf"
 FORM_GREETING_INSTRUCTION = (
     "\nSiga a etapa de abertura do Workflow. A pessoa só enviou uma saudação "
@@ -1974,10 +1986,38 @@ def _sanitize_identity_request(
         return CPF_FIRST3_REPLY
     if not _asks_for_identity(text):
         return text
-    return (
-        "Para consultar sua dívida, preciso validar sua identidade. "
-        "Informe apenas os 3 primeiros dígitos do seu CPF."
+    return CPF_CONSULTATION_REPLY
+
+
+def _workflow_identity_request(runtime, session: dict) -> str | None:
+    context = getattr(runtime, "context", None)
+    if (
+        not isinstance(context, dict)
+        or session.get("portfolio_scope_id") != 2
+        or session.get("identity_verified")
+        or session.get("unbound_session")
+        or session.get("name_context") != {"provided": True, "source": "form"}
+        or not session.get("portfolio_tenant_id")
+        or portfolio_context(runtime) != (2, session["portfolio_tenant_id"])
+    ):
+        return None
+    workflow = context.get("active_workflow")
+    blocks = (
+        IDENTITY_REQUEST_BLOCK.findall(workflow) if isinstance(workflow, str) else []
     )
+    if len(blocks) != 1:
+        return None
+    template = blocks[0].replace("\r\n", "\n").removesuffix("\n")
+    if not _IDENTITY_LAYOUT.fullmatch(template):
+        return None
+    full_name = (session.get("fixture") or {}).get("full_name")
+    name = demo_display_name(full_name) if isinstance(full_name, str) else "CLIENTE"
+    if name == "CLIENTE":
+        return None
+    policy = policy_for(session)
+    if policy.cpf_mode != "first3" or policy.secondary != "none":
+        return None
+    return template.replace("{{customer_first_name}}", name)
 
 
 def _latest_human_text(request: ModelRequest) -> str:
@@ -2307,8 +2347,15 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
     )
     if form_greeting and _opening_requests_identity(response):
         raise RuntimeError("opening_identity_request_repeated")
-    closed = "nostream" in tags and payment_quote.NO_MORE_OFFERS.search(
-        _normalize(latest_human_text)
+    identity_request = (
+        None
+        if form_greeting
+        else _workflow_identity_request(getattr(request, "runtime", None), session)
+    )
+    closed = (
+        "nostream" in tags
+        and BUFFERED_IDENTITY_REQUEST not in tags
+        and payment_quote.NO_MORE_OFFERS.search(_normalize(latest_human_text))
     )
     if (
         closed
@@ -2324,7 +2371,7 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
         if message.type != "ai":
             continue
         if message.tool_calls:
-            if usedigi_payment_reply:
+            if usedigi_payment_reply or identity_request:
                 message.content = ""
             continue
         if _awaiting_fastcollect_payment(session) and PAYMENT_EMAIL_REQUEST.search(
@@ -2340,6 +2387,11 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
             if not form_greeting:
                 message.content = _sanitize_identity_request(
                     message.content, session, latest_human_text
+                )
+            if identity_request and message.content == CPF_CONSULTATION_REPLY:
+                message.content = identity_request
+                message.additional_kwargs.update(
+                    workflow_identity_request=True, deterministic_reply=True
                 )
             message.content = _with_demo_cpf_hint(message.content, session)
             if closed:
@@ -2755,6 +2807,21 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     "tags": [*(model.tags or []), "nostream", USEDIGI_PAYMENT_REPLY]
                 }
             )
+        elif context_scope and context_scope[0] == 2:
+            model = overrides.get("model", request.model)
+            if "nostream" not in (model.tags or []) and _workflow_identity_request(
+                request.runtime, session
+            ):
+                # Hide provisional tokens, including any prefix sent before a tool call.
+                overrides["model"] = model.model_copy(
+                    update={
+                        "tags": [
+                            *(model.tags or []),
+                            "nostream",
+                            BUFFERED_IDENTITY_REQUEST,
+                        ]
+                    }
+                )
         evidence = public_faq_reads(request.messages, session, tool_names)
         if evidence:
             content = (

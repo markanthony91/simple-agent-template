@@ -362,6 +362,7 @@ def _first_turn(
     scope=2,
     text="bom dia",
     name="Luísa Rocha",
+    reply="Resposta gerada.",
 ):
     tenant = "usedigi" if scope == 2 else "fastcollect"
     session.update(portfolio_scope_id=scope, portfolio_tenant_id=tenant)
@@ -371,7 +372,7 @@ def _first_turn(
         model=FakeMessagesListChatModel(
             responses=[
                 AIMessage(
-                    content="Resposta gerada.",
+                    content=reply,
                     response_metadata={"finish_reason": "stop"},
                 )
             ]
@@ -418,3 +419,222 @@ def test_greeting_fallback(opening_session, monkeypatch, doc, other):
         _first_turn(opening_session, monkeypatch, doc, **other).content
         == "Resposta gerada."
     )
+
+
+IDENTITY_REQUEST = """```identity-request
+Posso te ajudar com isso, {{customer_first_name}}.
+Para consultar sua dívida, preciso validar sua identidade. Informe apenas os 3 primeiros dígitos do seu CPF.
+```"""
+
+
+@pytest.fixture
+def identity_request_session(opening_session):
+    opening_session.update(portfolio_scope_id=2, portfolio_tenant_id="usedigi")
+    opening_session["fixture"]["full_name"] = "Luísa Rocha"
+    return opening_session
+
+
+@pytest.mark.parametrize("separator", [" ", "\n", "\n\n", "\n\n\n"])
+def test_identity_request_only_changes_spacing(identity_request_session, separator):
+    from simple_agent.prompt_loader import load_agent_prompt
+
+    doc = (
+        IDENTITY_REQUEST.replace(".\nPara", "." + separator + "Para")
+        .replace(". Informe", "." + separator + "Informe")
+        .replace("\n", "\r\n")
+    )
+    assert load_agent_prompt(workflow="Etapa\n" + doc) == load_agent_prompt(
+        workflow="Etapa"
+    )
+    context = {
+        "portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"},
+        "active_workflow": doc,
+    }
+    assert tool_middleware._workflow_identity_request(
+        SimpleNamespace(context=context), identity_request_session
+    ) == separator.join(
+        [
+            "Posso te ajudar com isso, Luísa.",
+            "Para consultar sua dívida, preciso validar sua identidade.",
+            "Informe apenas os 3 primeiros dígitos do seu CPF.",
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "doc,session_change,fixture_change",
+    [
+        ("", {}, {}),
+        (IDENTITY_REQUEST + "\n" + IDENTITY_REQUEST, {}, {}),
+        (IDENTITY_REQUEST.replace("3 primeiros", "4 primeiros"), {}, {}),
+        (IDENTITY_REQUEST.replace(".\nPara", ".\n\n\n\nPara"), {}, {}),
+        (IDENTITY_REQUEST.replace(".\nPara", ".Para"), {}, {}),
+        (IDENTITY_REQUEST.replace("{{customer_first_name}}", "Luísa"), {}, {}),
+        (IDENTITY_REQUEST.replace("CPF.", "CPF e a sua senha."), {}, {}),
+        (IDENTITY_REQUEST, {"portfolio_tenant_id": "outro"}, {}),
+        (IDENTITY_REQUEST, {"portfolio_scope_id": 5}, {}),
+        (IDENTITY_REQUEST, {"identity_verified": True}, {}),
+        (IDENTITY_REQUEST, {"unbound_session": True}, {}),
+        (IDENTITY_REQUEST, {"name_context": {"provided": True, "source": "chat"}}, {}),
+        (IDENTITY_REQUEST, {}, {"full_name": ""}),
+        (IDENTITY_REQUEST, {}, {"full_name": "Luísa123"}),
+        (
+            IDENTITY_REQUEST,
+            {},
+            {"identity_policy": {"cpf_mode": "full", "secondary": "none"}},
+        ),
+        (
+            IDENTITY_REQUEST,
+            {},
+            {"identity_policy": {"cpf_mode": "first3", "secondary": "birth_date"}},
+        ),
+    ],
+)
+def test_identity_layout_falls_back(
+    identity_request_session, doc, session_change, fixture_change
+):
+    identity_request_session.update(session_change)
+    identity_request_session["fixture"].update(fixture_change)
+    context = {
+        "portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"},
+        "active_workflow": doc,
+    }
+    assert (
+        tool_middleware._workflow_identity_request(
+            SimpleNamespace(context=context), identity_request_session
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("async_mode", [False, True])
+def test_identity_stream_exposes_only_final_request(
+    identity_request_session, monkeypatch, async_mode
+):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+    from langchain_core.tools import tool
+    from simple_agent.oss_runtime import _assistant_text_event, _with_delivery_segments
+
+    class StreamingModel(GenericFakeChatModel):
+        def bind_tools(self, *args, **kwargs):
+            return self
+
+        def _stream(self, *args, **kwargs):
+            msg = next(self.messages)
+            yield ChatGenerationChunk(message=AIMessageChunk(content=msg.content))
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(
+                    content="",
+                    tool_calls=msg.tool_calls,
+                    response_metadata=msg.response_metadata,
+                    chunk_position="last",
+                )
+            )
+
+    @tool
+    def verify_and_get_customer() -> str:
+        """Simulate a rejected verification."""
+        return '{"verified":false}'
+
+    model = StreamingModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="Posso te ajudar com isso, Luísa.",
+                    tool_calls=[
+                        {"name": "verify_and_get_customer", "args": {}, "id": "verify"}
+                    ],
+                    response_metadata={"finish_reason": "tool_calls"},
+                ),
+                AIMessage(
+                    content="Informe seu CPF para consultar a sua dívida.",
+                    response_metadata={"finish_reason": "stop"},
+                ),
+            ]
+        )
+    )
+    monkeypatch.setattr(tool_middleware, "portfolio_okf_configured", lambda: False)
+    graph = create_agent(
+        model=model,
+        tools=[verify_and_get_customer],
+        middleware=[tool_middleware.filter_enabled_tools],
+    )
+    args = (
+        {"messages": [HumanMessage(content="Quero consultar minha dívida")]},
+        {"configurable": {"thread_id": "usedigi-identity"}},
+    )
+    kwargs = dict(
+        context={
+            "portfolio_context": {"scope_id": 2, "tenant_id": "usedigi"},
+            "active_workflow": IDENTITY_REQUEST,
+        },
+        stream_mode=["messages", "values"],
+    )
+
+    async def events():
+        return [ev async for ev in graph.astream(*args, **kwargs)]
+
+    streamed = (
+        asyncio.run(events()) if async_mode else list(graph.stream(*args, **kwargs))
+    )
+    replies = [
+        ev[0]["content"]
+        for mode, event in streamed
+        if mode == "messages" and (ev := _assistant_text_event(event))
+    ]
+    expected = "Posso te ajudar com isso, Luísa.\nPara consultar sua dívida, preciso validar sua identidade. Informe apenas os 3 primeiros dígitos do seu CPF."
+    assert replies == [expected]
+    final = [event["messages"] for mode, event in streamed if mode == "values"][-1]
+    assert final[1].tool_calls and final[1].content == ""
+    assert final[-1].content == expected
+    assert final[-1].additional_kwargs["deterministic_reply"]
+    assert final[-1].additional_kwargs["workflow_identity_request"]
+    wire = _with_delivery_segments({"messages": [final[-1].model_dump()]})
+    assert "delivery_segments" not in wire["messages"][0]["additional_kwargs"]
+    assert not identity_request_session.get("identity_verified")
+
+
+@pytest.mark.parametrize(
+    "question,reply,expected",
+    [
+        ("Podemos falar", "Informe seu CPF.", ACTIVE_IDENTITY_REPLY),
+        (
+            "Quero negociar",
+            "Poderia informar seu nome?",
+            tool_middleware.CPF_FIRST3_REPLY,
+        ),
+        ("Quais os canais?", "Atendimento pelo chat.", "Atendimento pelo chat."),
+    ],
+)
+def test_identity_layout_preserves_other_replies(
+    opening_session, monkeypatch, question, reply, expected
+):
+    msg = _first_turn(
+        opening_session, monkeypatch, IDENTITY_REQUEST, text=question, reply=reply
+    )
+    assert msg.content == expected
+    assert "workflow_identity_request" not in msg.additional_kwargs
+
+
+@pytest.mark.parametrize("breaks", [1, 2, 3])
+def test_identity_layout_without_tool_call(opening_session, monkeypatch, breaks):
+    doc = IDENTITY_REQUEST.replace(".\nPara", "." + "\n" * breaks + "Para")
+    msg = _first_turn(
+        opening_session,
+        monkeypatch,
+        doc,
+        text="Quero negociar",
+        reply="Informe seu CPF.",
+        name="Érica Santos",
+    )
+    assert (
+        msg.content
+        == "Posso te ajudar com isso, Érica."
+        + "\n" * breaks
+        + tool_middleware.CPF_CONSULTATION_REPLY
+    )
+    assert msg.additional_kwargs["workflow_identity_request"]
+    assert msg.additional_kwargs["response_audit"]
+    assert msg.response_metadata["finish_reason"] == "stop"
