@@ -14,6 +14,15 @@ CASH_QUOTE_BLOCK = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 
+AGREEMENT_SUMMARY_BLOCK = re.compile(
+    r"^```agreement-summary[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
+    re.MULTILINE | re.DOTALL,
+)
+AGREEMENT_EMAIL_BLOCK = re.compile(
+    r"^```agreement-email-request[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
+    re.MULTILINE | re.DOTALL,
+)
+
 
 def _read_text(path: Path) -> str:
     if not path.exists():
@@ -39,7 +48,14 @@ def load_agent_prompt(
         if workflow is None
         else workflow.strip()
     )
-    active = CASH_QUOTE_BLOCK.sub("", INSTALLMENT_QUOTE_BLOCK.sub("", active)).strip()
+    for block in (
+        INSTALLMENT_QUOTE_BLOCK,
+        CASH_QUOTE_BLOCK,
+        AGREEMENT_SUMMARY_BLOCK,
+        AGREEMENT_EMAIL_BLOCK,
+    ):
+        active = block.sub("", active)
+    active = active.strip()
     if active:
         sections.append("# Active Workflow\n\n" + active)
     return "\n\n".join(sections)

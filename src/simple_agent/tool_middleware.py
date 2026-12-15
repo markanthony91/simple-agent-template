@@ -29,6 +29,10 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 
 from simple_agent.services import negotiation_presentation, payment_quote
 from simple_agent.services.demo_summary import demo_summary_reply
+from simple_agent.services.agreement_summary import (
+    workflow_summary,
+    DEFAULT_EMAIL_REQUEST,
+)
 from simple_agent.services.installment_intent import (
     InstallmentIntent,
     installment_intent,
@@ -321,7 +325,7 @@ def render_direct_reply(
         + (
             _payment_email_reply(bool(payment_delivery.get("sent")))
             if payment_delivery is not None
-            else "Para concluir, informe o e-mail que receberá a proposta e as instruções simuladas."
+            else DEFAULT_EMAIL_REQUEST
         )
     )
 
@@ -1652,6 +1656,23 @@ class DirectReplyMiddleware(AgentMiddleware):
                 or payload.get("reason") == "agreement_already_registered"
             ):
                 quote_metadata["payment_agreement_created"] = True
+                if (
+                    payload.get("created") is True
+                    and payload.get("reason") != "agreement_already_registered"
+                    and session.get("portfolio_scope_id") == 2
+                    and portfolio_context(runtime)
+                    == (2, session.get("portfolio_tenant_id"))
+                ):
+                    rendered = workflow_summary(
+                        runtime.context.get("active_workflow"),
+                        payload["offer"],
+                        payload["payment"],
+                        _payment_email_reply(delivery.get("sent") is True)
+                        if delivery is not None
+                        else None,
+                    )
+                    if rendered is not None:
+                        reply, quote_metadata["agreement_summary_fields"] = rendered
             elif payload.get("fastcollect_entry_terms") and not declines:
                 quote_metadata["fastcollect_entry_terms"] = payload[
                     "fastcollect_entry_terms"

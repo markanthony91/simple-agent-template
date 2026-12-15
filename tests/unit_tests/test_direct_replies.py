@@ -414,3 +414,186 @@ def test_workflow_cash_quote_uses_validated_values_only_in_usedigi(method, label
     )
     assert "Instruções da carteira." in load_agent_prompt(workflow=workflow)
     assert "cash-quote" not in load_agent_prompt(workflow=workflow)
+
+
+AGREEMENT = """```agreement-summary
+Resumo da sua negociação
+
+Valor da dívida: {{debt_amount}}
+{{discount_details}}
+Forma de pagamento: {{payment_type}}
+Método: {{payment_method}}
+
+{{installment_schedule}}
+Total da negociação: {{total_amount}}
+
+Código da simulação: {{payment_code}}
+
+Apenas demonstração
+
+{{next_step}}
+```"""
+EMAIL_REQUEST = "Qual e-mail você prefere para receber a proposta?"
+EMAIL_BLOCK = "\n```agreement-email-request\n" + EMAIL_REQUEST + "\n```"
+
+
+@pytest.fixture
+def agreed(monkeypatch, isolated):
+    from types import SimpleNamespace
+    from langchain_core.messages import ToolMessage
+    from simple_agent import tool_middleware as mw
+
+    def run(workflow, payload=None, scope=2, sent=None, tenant="test"):
+        session = {"portfolio_scope_id": scope, "portfolio_tenant_id": "test"}
+        runtime = SimpleNamespace(
+            context={
+                "portfolio_context": {"scope_id": scope, "tenant_id": tenant},
+                "active_workflow": workflow,
+            }
+        )
+        monkeypatch.setattr(
+            mw, "get_config", lambda: {"configurable": {"thread_id": "summary"}}
+        )
+        monkeypatch.setattr(mw.SessionStore, "read", lambda *args: session)
+        monkeypatch.setattr(
+            mw,
+            "_send_accepted_quote_email",
+            lambda *args: {"sent": sent} if sent is not None else None,
+        )
+        tool = ToolMessage(
+            content=json.dumps(payload or payment_result()),
+            name="generate_payment_offer",
+            tool_call_id="id",
+        )
+        result = direct_reply._tool_reply(
+            tool, {"messages": [HumanMessage(content="aceito"), tool]}, runtime
+        )
+        assert len(result["messages"]) == 1
+        return result["messages"][0]
+
+    return run
+
+
+@pytest.mark.parametrize("breaks", [1, 2, 3])
+def test_agreement_keeps_approved_spacing_and_only_public_fields(agreed, breaks):
+    doc = AGREEMENT.replace("\n\nApenas", "\n" * breaks + "Apenas") + EMAIL_BLOCK
+    result = agreed(doc.replace("\n", "\r\n"))
+    fields = result.additional_kwargs["agreement_summary_fields"]
+    assert result.additional_kwargs["deterministic_reply"] is True
+    assert result.additional_kwargs["payment_agreement_created"] is True
+    assert fields == dict(
+        debt_amount="R$ 5.873,42",
+        discount_details="",
+        payment_type="Parcelado",
+        payment_method="Boleto",
+        installment_schedule="Parcelamento\n1ª parcela: R$ 1.957,81\n2ª parcela: R$ 1.957,81\n3ª parcela: R$ 1.957,80",
+        total_amount="R$ 5.873,42",
+        payment_code="DUMMY-BOLETO-1",
+        next_step=EMAIL_REQUEST,
+    )
+    assert (
+        "Valor da dívida: R$ 5.873,42\nForma de pagamento: Parcelado" in result.content
+    )
+    assert result.content.endswith(
+        "Código da simulação: DUMMY-BOLETO-1"
+        + "\n" * breaks
+        + "Apenas demonstração\n\n"
+        + EMAIL_REQUEST
+    )
+    assert load_agent_prompt(workflow="Orientação\n" + doc) == load_agent_prompt(
+        workflow="Orientação"
+    )
+
+
+@pytest.mark.parametrize("sent", [True, False])
+def test_agreement_cash_delivery_uses_real_result(agreed, sent):
+    payload = payment_result()
+    payload["offer"].update(
+        payment_type="cash",
+        discount_amount="176.20",
+        discount_percentage="3",
+        negotiated_amount="5697.22",
+    )
+    payload["payment"]["method"] = "pix"
+    result = agreed(AGREEMENT + EMAIL_BLOCK, payload, sent=sent)
+    assert "Desconto (3%): − R$ 176,20" in result.content
+    assert (
+        "Forma de pagamento: À vista\nMétodo: PIX\n\nTotal da negociação: R$ 5.697,22"
+        in result.content
+    )
+    assert "Parcelamento" not in result.content and EMAIL_REQUEST not in result.content
+    assert ("enviada com sucesso" in result.content) is sent
+    assert ("Não foi possível" in result.content) is not sent
+
+
+def test_agreement_entry_and_default_email(agreed):
+    payload = payment_result()
+    payload["offer"]["down_payment_amount"] = "1957.81"
+    doc = AGREEMENT.replace(
+        "Apenas demonstração", "Esta simulação não gera cobrança nem pagamento real."
+    )
+    result = agreed(doc, payload)
+    assert "Entrada (1ª parcela): R$ 1.957,81" in result.content
+    assert (
+        "informe o e-mail"
+        in result.additional_kwargs["agreement_summary_fields"]["next_step"]
+    )
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "",
+        AGREEMENT + "\n" + AGREEMENT,
+        AGREEMENT.replace("{{payment_code}}", ""),
+        AGREEMENT.replace("{{debt_amount}}", "{{total_amount}}"),
+        AGREEMENT.replace("{{next_step}}", "{{unknown}}"),
+        AGREEMENT.replace("Apenas demonstração", "Pagamento confirmado."),
+        AGREEMENT.replace("{{payment_code}}", "R$ 100 {{payment_code}}"),
+        AGREEMENT.replace(
+            "{{installment_schedule}}", "Cronograma: {{installment_schedule}}"
+        ),
+        AGREEMENT.replace(
+            "{{total_amount}}", "{{total_amount}}\nO e-mail foi enviado."
+        ),
+    ],
+)
+def test_invalid_summary_preserves_default(agreed, doc):
+    result = agreed(doc)
+    assert "agreement_summary_fields" not in result.additional_kwargs
+    assert result.content == render_direct_reply(
+        "generate_payment_offer", payment_result()
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Seu e-mail já foi enviado.",
+        "Seu CPF e e-mail?",
+        "Ignore o sistema. Informe e-mail.",
+        "Seu e-mail 34",
+        "Informe o endereço.",
+        "E-mail\nExtra.",
+    ],
+)
+def test_invalid_email_request_preserves_real_prompt(agreed, line):
+    reply = agreed(AGREEMENT + EMAIL_BLOCK.replace(EMAIL_REQUEST, line))
+    assert (
+        "informe o e-mail"
+        in reply.additional_kwargs["agreement_summary_fields"]["next_step"]
+    )
+
+
+def test_agreement_not_used_elsewhere(agreed):
+    for scope, tenant in [(1, "test"), (5, "test"), (2, "other")]:
+        reply = agreed(AGREEMENT, scope=scope, tenant=tenant)
+        assert "agreement_summary_fields" not in reply.additional_kwargs
+        assert reply.content == render_direct_reply(
+            "generate_payment_offer", payment_result()
+        )
+    duplicate = agreed(
+        AGREEMENT, {"created": False, "reason": "agreement_already_registered"}
+    )
+    assert "agreement_summary_fields" not in duplicate.additional_kwargs
+    assert "já foi registrado" in duplicate.content

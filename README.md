@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.24.0)
+# Agent Runtime — OKF simulator (0.25.0)
+
+## 0.25.0 — resumo da UseDigi após o aceite
+
+No escopo 2, o Workflow pode definir o [resumo final e o pedido de
+e-mail](docs/CONTENT_CHANGES.md#resumo-apos-o-aceite). O Runtime preenche
+os dados do acordo criado e mantém o resultado real de envio. Workflows
+sem o novo bloco continuam com o formato anterior.
 
 ## 0.24.0 — edição de falas da UseDigi pelo portal
 

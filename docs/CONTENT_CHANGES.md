@@ -119,3 +119,58 @@ PYTHONPATH=src:. python -m pytest -q tests/unit_tests/test_quote_edits.py tests/
 A suíte verifica autenticação, isolamento, concorrência, recuperação após
 falha transacional e preservação do contexto das conversas. Sem a variável
 de banco, os testes de integração são omitidos.
+
+<a id="resumo-apos-o-aceite"></a>
+
+## Resumo após o aceite
+
+A partir da versão 0.25.0, a Central pode incluir os seguintes blocos no
+Workflow ativo da UseDigi. São exclusivos do resumo após a criação do acordo
+no escopo 2. O Runtime os exclui do prompt do modelo. As prévias, o aceite,
+o disparo de e-mail e o tratamento de acordos já registrados continuam iguais.
+
+```agreement-summary
+Resumo da sua negociação
+
+Valor da dívida: {{debt_amount}}
+{{discount_details}}
+Forma de pagamento: {{payment_type}}
+Método: {{payment_method}}
+
+{{installment_schedule}}
+Total da negociação: {{total_amount}}
+
+Código da simulação: {{payment_code}}
+
+Apenas demonstração
+
+{{next_step}}
+```
+
+```agreement-email-request
+Qual e-mail você prefere para receber a proposta?
+```
+
+Use cada variável uma vez. O Runtime preserva de uma a três quebras de
+linha entre os trechos, com até duas linhas em branco na mesma mensagem.
+Mantenha `{{discount_details}}` e `{{installment_schedule}}` em linhas
+próprias. O Runtime remove essas linhas quando não há desconto ou
+parcelamento. Se houver entrada, ela integra o cronograma exato da oferta.
+O aviso ocupa uma linha com “Apenas demonstração” ou “Esta simulação não
+gera cobrança nem pagamento real”, com ponto final opcional.
+
+O texto literal não deve conter números, valores ou instruções internas.
+Deixe o canal e a modalidade nas variáveis correspondentes. O campo
+`{{next_step}}` usa o pedido de e-mail somente se o serviço ainda não
+tentou o envio. O pedido é opcional, tem uma linha de até 300 caracteres
+e deve mencionar e-mail. Após a tentativa, o resultado do serviço determina
+a frase exibida. O status de envio não é editável.
+
+Se o bloco de resumo estiver ausente, duplicado ou inválido, o Runtime
+mantém o resumo anterior. Se apenas o pedido de e-mail estiver ausente ou
+inválido, entra o pedido padrão. Nos resumos válidos a mensagem armazena
+em `additional_kwargs.agreement_summary_fields` exclusivamente os oito
+campos de apresentação, com texto vazio para os dois opcionais ausentes.
+A Central pode reconstituir a redação exibida sem gravar os valores da
+conversa no Workflow. A reversão consiste em restaurar a versão anterior
+do Workflow na Central.
