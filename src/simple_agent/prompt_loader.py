@@ -14,6 +14,10 @@ CASH_QUOTE_BLOCK = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 
+OPENING_GREETING_BLOCK = re.compile(
+    r"^```opening-greeting[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
+    re.MULTILINE | re.DOTALL,
+)
 AGREEMENT_SUMMARY_BLOCK = re.compile(
     r"^```agreement-summary[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
     re.MULTILINE | re.DOTALL,
@@ -55,6 +59,7 @@ def load_agent_prompt(
     for block in (
         INSTALLMENT_QUOTE_BLOCK,
         CASH_QUOTE_BLOCK,
+        OPENING_GREETING_BLOCK,
         AGREEMENT_SUMMARY_BLOCK,
         AGREEMENT_EMAIL_BLOCK,
         AGREEMENT_LABELS_BLOCK,

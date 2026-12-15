@@ -301,3 +301,118 @@ def test_unbound_whatsapp_never_turns_acceptance_into_identity_request() -> None
         "Para consultar ou negociar uma dívida, é necessário iniciar pelo formulário "
         "da demonstração."
     )
+
+
+OPENING = """```opening-greeting
+{{greeting}}, {{customer_first_name}}!
+
+Tudo bem? É um prazer falar com você! Como posso te ajudar hoje?
+```"""
+
+
+@pytest.mark.parametrize(
+    "hour,expected",
+    [
+        (4, "Boa noite"),
+        (5, "Bom dia"),
+        (11, "Bom dia"),
+        (12, "Boa tarde"),
+        (17, "Boa tarde"),
+        (18, "Boa noite"),
+    ],
+)
+@pytest.mark.parametrize("breaks", [1, 2, 3])
+def test_workflow_greeting_uses_local_time_and_preserves_breaks(
+    opening_session, monkeypatch, hour, expected, breaks
+):
+    from datetime import datetime
+    from simple_agent.prompt_loader import load_agent_prompt
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            assert tz.key == "America/Sao_Paulo"
+            return datetime(2026, 12, 15, hour, 0, tzinfo=tz)
+
+    monkeypatch.setattr(tool_middleware, "datetime", Clock)
+    doc = OPENING.replace("\n\n", "\n" * breaks)
+    assert load_agent_prompt(workflow="Etapa 2\n" + doc) == load_agent_prompt(
+        workflow="Etapa 2"
+    )
+    msg = _first_turn(opening_session, monkeypatch, doc, asynchronous=(hour % 2 == 0))
+    assert (
+        msg.content
+        == f"{expected}, Luísa!"
+        + "\n" * breaks
+        + "Tudo bem? É um prazer falar com você! Como posso te ajudar hoje?"
+    )
+    assert msg.additional_kwargs["workflow_greeting"]
+    assert "response_audit" in msg.additional_kwargs
+    assert not opening_session.get("identity_verified")
+
+
+def _first_turn(
+    session,
+    monkeypatch,
+    doc,
+    *,
+    asynchronous=False,
+    scope=2,
+    text="bom dia",
+    name="Luísa Rocha",
+):
+    tenant = "usedigi" if scope == 2 else "fastcollect"
+    session.update(portfolio_scope_id=scope, portfolio_tenant_id=tenant)
+    session["fixture"]["full_name"] = name
+    monkeypatch.setattr(tool_middleware, "portfolio_okf_configured", lambda: False)
+    graph = create_agent(
+        model=FakeMessagesListChatModel(
+            responses=[
+                AIMessage(
+                    content="Resposta gerada.",
+                    response_metadata={"finish_reason": "stop"},
+                )
+            ]
+        ),
+        middleware=[tool_middleware.filter_enabled_tools],
+    )
+    args = (
+        {"messages": [HumanMessage(content=text)]},
+        {"configurable": {"thread_id": "workflow-greeting"}},
+    )
+    kwargs = {
+        "context": {
+            "active_workflow": doc,
+            "portfolio_context": {"scope_id": scope, "tenant_id": tenant},
+        }
+    }
+    result = (
+        asyncio.run(graph.ainvoke(*args, **kwargs))
+        if asynchronous
+        else graph.invoke(*args, **kwargs)
+    )
+    assert len(result["messages"]) == 2
+    return result["messages"][-1]
+
+
+@pytest.mark.parametrize(
+    "doc,other",
+    [
+        (OPENING, {"scope": 5}),
+        (OPENING, {"text": "Olá, quero renegociar"}),
+        (OPENING, {"text": "Quero parcelar"}),
+        (OPENING, {"name": ""}),
+        (OPENING + "\n" + OPENING, {}),
+        (OPENING.replace("Tudo bem?", "Informe seu CPF."), {}),
+        (OPENING.replace("Tudo bem?", "Envie a sua senha."), {}),
+        (OPENING.replace("Tudo bem?", "{{secret}}"), {}),
+        (OPENING.replace("Tudo bem?", "R$ 500,00."), {}),
+        (OPENING.replace("{{customer_first_name}}", "Ana"), {}),
+        (OPENING.replace("\n\n", "\n" * 4), {}),
+    ],
+)
+def test_greeting_fallback(opening_session, monkeypatch, doc, other):
+    assert (
+        _first_turn(opening_session, monkeypatch, doc, **other).content
+        == "Resposta gerada."
+    )

@@ -196,3 +196,21 @@ campos de apresentação, com texto vazio para os dois opcionais ausentes.
 A Central pode reconstituir a redação exibida sem gravar os valores da
 conversa no Workflow. A reversão consiste em restaurar a versão anterior
 do Workflow na Central.
+
+### Abertura do chat da UseDigi
+
+No escopo 2, o bloco opcional abaixo personaliza apenas a primeira saudação
+simples de uma sessão vinculada com nome do formulário e identidade pendente.
+Use uma ocorrência na Etapa 2 e remova a redação fixa concorrente para esse caso.
+
+```opening-greeting
+{{greeting}}, {{customer_first_name}}!
+
+Tudo bem? Como posso te ajudar hoje?
+```
+
+O Runtime preenche horário de São Paulo (05h, 12h e 18h) e primeiro nome.
+Preserva até duas linhas vazias e entrega uma mensagem única para o editor.
+O portal deve exibir o texto recebido sem prefixo próprio. A saudação não
+confirma identidade. Sem o bloco válido ou quando há um pedido junto ao
+cumprimento, o modelo segue responsável pela resposta.
