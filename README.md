@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.23.0)
+# Agent Runtime — OKF simulator (0.24.0)
+
+## 0.24.0 — edição de falas da UseDigi pelo portal
+
+O mesmo pedido de categoria `Frase` permite editar uma fala pública do
+Workflow local a partir de uma resposta do chat, mesmo sem proposta.
+A substituição usa a redação enviada pelo portal, mantém as variáveis
+e preserva o restante do documento. A rota continua desligada por padrão.
+Veja [formatos aceitos, testes e limites](docs/CONTENT_CHANGES.md).
 
 ## 0.23.0 — edição de propostas no Workflow
 

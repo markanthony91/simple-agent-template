@@ -1,4 +1,4 @@
-# Edição de prévias do escopo 2
+# Edição de falas e prévias do escopo 2
 
 O portal envia a redação final ao Gateway. A Central autentica a origem,
 resolve a carteira e cifra a autoria. O Runtime aplica o texto sem chamar um
@@ -17,19 +17,63 @@ O POST exige `X-Zerai-Version-Author` e JSON de até 64 KiB com
 `thread_id`, `version`, `request_key`, `request_hash`, `original` e `rewritten`.
 São opcionais `instruction` e `message_id`. Sem o identificador da mensagem,
 o original deve ser uma resposta inteira com uma única ocorrência.
+Para mensagens conversacionais também serve um segmento completo e único
+que o Runtime separou para exibição.
 Com o identificador é possível selecionar um trecho único da resposta.
 A Central autentica a autoria cifrada ao consultar o histórico. O Runtime
 valida o formato e guarda o selo na versão, fora do contexto do modelo.
 
-A conversa precisa ter uma prévia simulada da ferramenta de oferta vinculada
-à mensagem do cliente. O Workflow fixado na conversa deve corresponder ao
-Workflow local vigente. A edição alcança o bloco `cash-quote` ou
+## Como o Runtime encontra o trecho
+
+A versão do assistente deve estar atualizada e o Workflow fixado na
+conversa precisa coincidir com o documento local vigente. A resposta
+deve pertencer à sessão do autor verificado pela Central. Somente o
+campo `active_workflow` pode mudar.
+
+### Falas da conversa
+
+O editor localiza uma fala pública que corresponda literalmente ao texto
+do assistente no histórico. Na estrutura da UseDigi, ele procura dentro
+das etapas, entre as mensagens marcadas com `>`, frases entre aspas ou
+crases e variantes de resposta listadas. Ignora blocos de código,
+critérios de homologação e histórico editorial. Uma edição pode atingir um
+trecho ou uma fala inteira. Se houver duas falas na mesma mensagem, o
+restante deve permanecer idêntico.
+
+Por exemplo, suponha que o Workflow contenha a seguinte fala.
+
+> Olá, {{customer_first_name}}! Como posso ajudar?
+
+O portal pode mandar os campos abaixo com os demais dados do contrato.
+
+```json
+{
+  "category": "Frase",
+  "original": "Olá, Lia! Como posso ajudar?",
+  "rewritten": "Olá, Lia! Em que posso ajudar hoje?"
+}
+```
+
+A gravação preserva `{{customer_first_name}}`. O editor também reconhece
+o nome do agente, a instituição ou o credor, o valor confirmado e o
+vencimento em formato brasileiro quando consegue reproduzir a fala a
+partir dos dados da sessão e do perfil. Não muda regras de identificação,
+etapas de negociação, System Prompt, AGENTS.md ou documentos OKF.
+
+Se a redação foi improvisada, foi montada fora do Workflow ou não puder
+ser localizada de forma única, a edição não cria uma regra genérica.
+O portal recebe 422 e a versão permanece intacta. A comparação textual
+protege campos e termos sensíveis, mas não certifica equivalência semântica
+nem garante que o modelo repetirá uma frase fora da situação prevista.
+
+### Prévias financeiras
+
+Uma prévia exige a simulação da ferramenta de oferta vinculada à
+mensagem do cliente. A edição alcança o bloco `cash-quote` ou
 `installment-quote`. Se houver uma referência explícita de continuidade
 vinculada à pergunta do bloco parcelado, ela acompanha a correção.
 Conferimos variáveis, campos financeiros, termos protegidos e a nova
-renderização. A comparação textual não garante equivalência semântica de
-toda reformulação livre. Respostas geradas livremente, documentos OKF e
-instruções globais ficam fora deste contrato.
+renderização. A falha na validação da prévia não libera a edição comum.
 
 ## Concorrência e recuperação
 
@@ -69,7 +113,7 @@ Usar um PostgreSQL vazio e descartável para cada execução. Definir
 com o ambiente Python do projeto.
 
 ```bash
-PYTHONPATH=src:. python -m pytest -q tests/unit_tests/test_quote_edits.py tests/integration_tests/test_oss_content_changes.py
+PYTHONPATH=src:. python -m pytest -q tests/unit_tests/test_quote_edits.py tests/unit_tests/test_workflow_phrases.py tests/integration_tests/test_oss_content_changes.py
 ```
 
 A suíte verifica autenticação, isolamento, concorrência, recuperação após
