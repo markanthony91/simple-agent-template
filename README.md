@@ -1,4 +1,11 @@
-# Agent Runtime — OKF simulator (0.22.57)
+# Agent Runtime — OKF simulator (0.22.58)
+
+## 0.22.58 — recuperação de envio por voz
+
+Se a resposta ao disparo de voz por carteira for inconclusiva, o Runtime
+consulta o resultado na Central com a mesma requisição. O Playground também
+pode consultar o envio com `status_only: true`. Uma consulta nunca envia
+e-mail. Veja o [contrato de voz](docs/ELEVENLABS_EMAIL_BRIDGE.md).
 
 ## 0.22.57 — continuidade do envio por e-mail na UseDigi
 

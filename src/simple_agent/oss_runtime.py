@@ -172,6 +172,7 @@ class PortfolioVoiceEmailRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scope_id: int = Field(gt=1)
+    status_only: bool = Field(default=False, strict=True)
     session_id: UUID
     contact_name: str = Field(min_length=1, max_length=100)
     credor: str = Field(min_length=1, max_length=100)
@@ -224,21 +225,27 @@ async def portfolio_voice_email(request: Request) -> JSONResponse:
         payload = PortfolioVoiceEmailRequest.model_validate_json(bytes(body))
     except (ValidationError, ValueError):
         return _response({"success": False, "error": "invalid_request"}, 400)
-    result = await run_in_threadpool(
-        send_voice_demo_email,
-        str(payload.session_id),
-        payload.contact_name,
-        payload.credor,
-        payload.valor_divida,
-        payload.email,
-        payload.latest_user_message,
-        payload.forma_pagamento,
-        payload.parcelas,
-        payload.valor_total,
-        payload.valor_parcela,
-        scope_id=payload.scope_id,
-        product=payload.produto,
-    )
+    try:
+        # Leave time for the Playground to return before the 20 s voice timeout.
+        async with asyncio.timeout(18):
+            result = await run_in_threadpool(
+                send_voice_demo_email,
+                str(payload.session_id),
+                payload.contact_name,
+                payload.credor,
+                payload.valor_divida,
+                payload.email,
+                payload.latest_user_message,
+                payload.forma_pagamento,
+                payload.parcelas,
+                payload.valor_total,
+                payload.valor_parcela,
+                scope_id=payload.scope_id,
+                product=payload.produto,
+                status_only=payload.status_only,
+            )
+    except TimeoutError:
+        result = {"sent": False, "status": "unknown", "code": "voice_email_timeout"}
     return _response({"success": result.get("sent") is True, **result})
 
 

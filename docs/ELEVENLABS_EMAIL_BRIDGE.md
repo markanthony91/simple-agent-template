@@ -1,7 +1,8 @@
 # Ponte de e-mail do ElevenLabs
 
-O agente Fastpay DEMO envia o e-mail com os dados já disponíveis na ligação, sem
-validar CPF e sem consultar sessão, proposta ou pagamento no Runtime:
+O endpoint legado Fastpay DEMO usa os dados da ligação, sem consultar
+sessão, proposta ou pagamento. O portal FastCollect usa a rota por carteira
+descrita abaixo.
 
 ```text
 POST /integrations/elevenlabs/send-demo-email
@@ -67,23 +68,32 @@ Variáveis locais:
   para catálogo e disparo de e-mail no Canais;
 - `CHANNEL_CONSOLE_ENGINE_TOKEN`: fallback temporário dos fluxos existentes.
 
-O agente legado permanece com sua configuração atual. A nova tool Fastpay usa a
-rota DEMO e só deve ser vinculada ao novo agente depois da publicação do Runtime.
+## UseDigi e FastCollect no Runtime OSS
 
-## Usedigi no Runtime OSS
-
-O agente de voz Usedigi usa um webhook separado no Playground. Esse webhook
-exige `DEMO_VOICE_TOOL_TOKEN`, uma sessão de voz emitida para a carteira e
-destinatário em `DEMO_VOICE_ALLOWED_EMAILS` (inicialmente apenas Marcelo). O
-Playground encaminha pela rede privada para o Runtime OSS com `X-Api-Key`:
+O webhook `/api/demo/v1/voice/email` do Playground autentica a ferramenta e
+identifica a carteira pela sessão de voz. Encaminha o pedido ao Runtime OSS na
+rede privada com o produto, o escopo, o destinatário e os termos confirmados.
 
 ```text
 POST /integrations/elevenlabs/send-demo-email
 X-Api-Key: <OSS_RUNTIME_API_TOKEN>
 ```
 
-O corpo inclui o `scope_id` e o produto daquela carteira, além dos termos da
-simulação. O Runtime OSS usa `CHANNEL_CONSOLE_RUNTIME_TOKEN_SCOPE_<id>` para
-consultar o template e solicitar o disparo no Canais; não usa o vínculo de
-Resend nem o token da carteira principal. A tool global antiga do ElevenLabs
-não deve ser editada nem vinculada ao agente Usedigi.
+A carteira requer `scope_id > 1` e uma credencial
+`CHANNEL_CONSOLE_RUNTIME_TOKEN_SCOPE_<id>`. O campo opcional `status_only`
+aceita somente booleano e o padrão é `false`. Após uma resposta ambígua da
+Central de Canais, o Runtime consulta `POST /api/engine/v1/dispatch/status`
+uma vez com o mesmo corpo e os mesmos identificadores. O limite da operação
+é 18 s, com até 3 s para catálogo, 12 s para disparo e 2 s para consulta.
+
+Se a consulta inicial ao catálogo falhar antes de chamar o disparo, a
+resposta por carteira inclui `dispatch_started=false`. Apenas nessa etapa
+o Playground pode liberar a reserva por falha de catálogo.
+
+Para consultar novamente, o Playground envia o mesmo pedido com
+`status_only: true`. O Runtime lê o catálogo e consulta o registro, sem
+executar o disparo. Apenas o resultado `accepted` com os identificadores
+correspondentes retorna `sent=true`. Ausência de registro, falha na consulta
+ou alteração nos dados usados para conferir a assinatura do pedido retornam
+`status=unknown`. Isso inclui mudanças na revisão do template ou na data
+local de pagamento quando usada pelo template. Não reenvie automaticamente.
