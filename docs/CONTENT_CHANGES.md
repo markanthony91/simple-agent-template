@@ -209,6 +209,9 @@ Use uma ocorrência na Etapa 2 e remova a redação fixa concorrente para esse c
 Tudo bem? Como posso te ajudar hoje?
 ```
 
+Para reconhecer o cumprimento no escopo 2, o Runtime trata espaços repetidos,
+tabulações e quebras de linha como um espaço. A mensagem original permanece
+no histórico e as quebras do modelo de resposta são preservadas.
 O Runtime preenche horário de São Paulo (05h, 12h e 18h) e primeiro nome.
 Preserva até duas linhas vazias e entrega uma mensagem única para o editor.
 O portal deve exibir o texto recebido sem prefixo próprio. A saudação não
@@ -234,7 +237,12 @@ Um bloco ausente, duplicado ou inválido mantém o comportamento anterior.
 
 O Runtime exige uma sessão vinculada à mesma carteira, primeiro nome válido
 do formulário, identidade pendente e política de três dígitos sem segundo fator.
-O bloco só formata o pedido de consulta já selecionado pela validação existente.
+O bloco formata o pedido de consulta já selecionado pela validação existente.
+Em variantes geradas com “Claro, …” ou “Posso te ajudar com isso, …” e o
+mesmo primeiro nome do formulário, o pedido de três dígitos usa somente o
+separador depois do nome. A resposta mantém o texto gerado e recebe a marca
+`workflow_identity_intro`. O editor pode alterar esse separador sem guardar
+a frase gerada ou o nome no Workflow.
 A identificação em atendimento ativo e os demais pedidos permanecem iguais.
 
 O modelo não recebe esse bloco. Nos turnos elegíveis antes da identificação,

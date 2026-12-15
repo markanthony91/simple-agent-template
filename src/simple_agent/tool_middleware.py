@@ -2020,6 +2020,21 @@ def _workflow_identity_request(runtime, session: dict) -> str | None:
     return template.replace("{{customer_first_name}}", name)
 
 
+def _identity_intro_spacing(text: str, layout: str) -> str | None:
+    # Apply only the separator after the same form name, never copy the
+    # model's generated question into the workflow.
+    first, _, rest = layout.partition(".")
+    name = first.split(", ", 1)[1]
+    intro, _, body = text.partition(".")
+    if intro not in (first, "Claro, " + name):
+        return None
+    question = body.lstrip()
+    normalized = _normalize(question)
+    if not CPF_FIRST3_REQUEST.search(normalized) or IDENTITY_NEGATION.search(normalized):
+        return None
+    return intro + "." + rest[: len(rest) - len(rest.lstrip())] + question
+
+
 def _latest_human_text(request: ModelRequest) -> str:
     messages = request.state.get("messages", request.messages)
     for message in reversed(messages):
@@ -2057,6 +2072,13 @@ def _opening_requests_identity(response: ModelResponse) -> bool:
         ):
             return True
     return False
+
+
+def _is_greeting_only(text: str, scope_id: int) -> bool:
+    normalized = _normalize(text).strip()
+    if scope_id == 2:
+        normalized = " ".join(normalized.split())
+    return GREETING_ONLY.fullmatch(normalized) is not None
 
 
 def _workflow_greeting(workflow, session) -> ModelResponse | None:
@@ -2393,6 +2415,13 @@ def _audit_final(request: ModelRequest, response: ModelResponse) -> ModelRespons
                 message.additional_kwargs.update(
                     workflow_identity_request=True, deterministic_reply=True
                 )
+            elif identity_request and (
+                formatted := _identity_intro_spacing(message.content, identity_request)
+            ):
+                message.content = formatted
+                message.additional_kwargs.update(
+                    workflow_identity_intro=True, deterministic_reply=True
+                )
             message.content = _with_demo_cpf_hint(message.content, session)
             if closed:
                 message.content = payment_quote.without_sales_invitation(
@@ -2682,9 +2711,7 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             and not unbound
             and len(history) == 1
             and history[0].type == "human"
-            and GREETING_ONLY.fullmatch(
-                _normalize(_plain_text(history[0].content)).strip()
-            )
+            and _is_greeting_only(_plain_text(history[0].content), context_scope[0])
         ):
             if context_scope[0] == 2 and context_scope == (
                 session.get("portfolio_scope_id"),

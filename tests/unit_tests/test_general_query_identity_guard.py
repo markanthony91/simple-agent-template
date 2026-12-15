@@ -404,6 +404,8 @@ def _first_turn(
         (OPENING, {"scope": 5}),
         (OPENING, {"text": "Olá, quero renegociar"}),
         (OPENING, {"text": "Quero parcelar"}),
+        (OPENING, {"text": "boa  noite, quero parcelar"}),
+        (OPENING, {"text": "boa  noite", "scope": 5}),
         (OPENING, {"name": ""}),
         (OPENING + "\n" + OPENING, {}),
         (OPENING.replace("Tudo bem?", "Informe seu CPF."), {}),
@@ -419,6 +421,16 @@ def test_greeting_fallback(opening_session, monkeypatch, doc, other):
         _first_turn(opening_session, monkeypatch, doc, **other).content
         == "Resposta gerada."
     )
+
+
+@pytest.mark.parametrize(
+    "text", ["boa  noite", "Bom   dia!", "Boa\ttarde", "Boa\nnoite", "Oi, tudo  bem?"]
+)
+def test_usedigi_greeting_spacing(opening_session, monkeypatch, text):
+    msg = _first_turn(opening_session, monkeypatch, OPENING, text=text)
+    assert msg.additional_kwargs.get("workflow_greeting") is True
+    assert "Luísa!\n\nTudo bem?" in msg.content
+    assert not opening_session.get("identity_verified")
 
 
 IDENTITY_REQUEST = """```identity-request
@@ -638,3 +650,45 @@ def test_identity_layout_without_tool_call(opening_session, monkeypatch, breaks)
     assert msg.additional_kwargs["workflow_identity_request"]
     assert msg.additional_kwargs["response_audit"]
     assert msg.response_metadata["finish_reason"] == "stop"
+
+
+@pytest.mark.parametrize("separator", [" ", "\n", "\n\n", "\n\n\n"])
+@pytest.mark.parametrize("extra", ["", " com segurança"])
+def test_generated_cpf_intro_uses_only_workflow_spacing(
+    opening_session, monkeypatch, separator, extra
+):
+    doc = IDENTITY_REQUEST.replace(".\nPara", "." + separator + "Para")
+    question = (
+        f"Para eu consultar seu contrato{extra}, "
+        "você pode me passar os 3 primeiros dígitos do seu CPF?"
+    )
+    msg = _first_turn(
+        opening_session,
+        monkeypatch,
+        doc,
+        text="Quero consultar o meu contrato",
+        reply="Claro, Luísa. " + question,
+    )
+    assert msg.content == "Claro, Luísa." + separator + question
+    assert msg.additional_kwargs["workflow_identity_intro"]
+    assert msg.additional_kwargs["deterministic_reply"]
+    assert not msg.additional_kwargs.get("workflow_identity_request")
+    assert not opening_session.get("identity_verified")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Claro, Luísa. Como posso te ajudar?",
+        "Claro, Luísa. Não é necessário passar os 3 primeiros dígitos do CPF.",
+        "Claro, Luísa. Preciso dos 4 primeiros dígitos do seu CPF.",
+        "Claro, Célia. Pode me passar os 3 primeiros dígitos do seu CPF?",
+    ],
+)
+def test_identity_intro_does_not_reformat_unrelated_responses(
+    opening_session, monkeypatch, reply
+):
+    msg = _first_turn(
+        opening_session, monkeypatch, IDENTITY_REQUEST, text="Quero conversar", reply=reply
+    )
+    assert "workflow_identity_intro" not in msg.additional_kwargs
