@@ -156,11 +156,13 @@ linha entre os trechos, com até duas linhas em branco na mesma mensagem.
 Mantenha `{{discount_details}}` e `{{installment_schedule}}` em linhas
 próprias. O Runtime remove essas linhas quando não há desconto ou
 parcelamento. Se houver entrada, ela integra o cronograma exato da oferta.
-Desde a versão 0.25.1, o aviso pode dizer “apenas demo”, “Resumo
-demonstrativo” ou “Esta simulação não gera cobrança nem pagamento real”.
-Inclua uma palavra de simulação em uma linha sem variáveis. O rótulo do
-código e os valores da sessão não contam como aviso. Negar a simulação ou
-afirmar uma cobrança real ativa o resumo padrão.
+
+Desde a versão 0.25.1, o aviso é opcional e pode aparecer em qualquer
+posição. Você pode escrever “Só para ilustrar”, “apenas demo” ou “Obrigado
+por conversar com a gente!”. Ao remover a linha, mantenha no máximo três
+quebras de linha entre os demais trechos. Os oito campos dinâmicos seguem
+obrigatórios. O Runtime usa o resumo padrão quando identifica uma
+contradição explícita como “Não é uma simulação” ou “Pagamento real”.
 
 O texto literal não deve conter números, valores ou instruções internas.
 Deixe o canal e a modalidade nas variáveis correspondentes. O campo

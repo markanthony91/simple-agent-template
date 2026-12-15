@@ -1,10 +1,10 @@
 # Agent Runtime — OKF simulator (0.25.1)
 
-## 0.25.1 — aviso de simulação da UseDigi
+## 0.25.1 — texto livre no resumo da UseDigi
 
-O resumo aceita avisos de redação livre como “apenas demo”, mantendo a
-distinção entre a simulação e uma cobrança real. O aviso deve vir do
-texto do Workflow e ocupar uma linha sem variáveis.
+O Workflow pode personalizar ou omitir o aviso do resumo final. Os oito
+campos dinâmicos continuam obrigatórios e são preenchidos pelo Runtime.
+O modelo padrão continua disponível quando o texto contradiz a simulação.
 
 ## 0.25.0 — resumo da UseDigi após o aceite
 

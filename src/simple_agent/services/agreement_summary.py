@@ -11,14 +11,14 @@ DEFAULT_EMAIL_REQUEST = (
     "Para concluir, informe o e-mail que receberá a proposta e as instruções simuladas."
 )
 _FIELD = re.compile(r"{{([a-z_]+)}}")
-_SIMULATION = r"(?:demo|demonstracao|demonstrativ[oa]|simulacao|simulad[oa]|simulacoes)"
-_NOTICE = re.compile(rf"\b{_SIMULATION}\b")
 _NO_CHARGE = re.compile(
     r"\b(?:nao gera|nao ha|sem) (?:cobranca nem pagamento|cobranca|pagamento|valor) real\b"
 )
 _CONTRADICTION = re.compile(
-    r"\b(?:real|reais|verdadeir[oa]s?|efetivad[oa]s?)\b|"
-    r"\b(?:nao|nunca|nem|sem)\b[^.!?]{0,60}\b" + _SIMULATION + r"\b"
+    r"\b(?:pagamento|cobranca|boleto|acordo|deposito|transacao) "
+    r"(?:e |foi )?(?:real|verdadeir[oa]|efetivad[oa])\b|"
+    r"\b(?:nao (?:e|se trata de)|nunca foi) (?:uma? |apenas |so )?"
+    r"(?:demo|demonstracao|demonstrativ[oa]|simulacao|simulad[oa]|simulacoes)\b"
 )
 _UNSAFE = re.compile(
     r"\b(?:enviei|enviamos|enviad\w*|entreg\w*|encaminhei|encaminhamos|"
@@ -37,22 +37,6 @@ def _literal(text: str) -> str:
     if not re.fullmatch(r"[a-z .,!?:;’'…—–()\-\n]+", plain) or _UNSAFE.search(plain):
         return ""
     return plain
-
-
-def _has_notice(lines: list[str]) -> bool:
-    # Check only static copy. The code label and rendered values cannot provide the notice.
-    found = False
-    for line in lines:
-        if _FIELD.search(line):
-            continue
-        text = " ".join(_literal(line).split())
-        if _CONTRADICTION.search(_NO_CHARGE.sub("", text)):
-            return False
-        if _NOTICE.search(text) and not re.fullmatch(
-            r"codigo (?:da|de) simulacao\s*:?", text
-        ):
-            found = True
-    return found
 
 
 def _email_request(workflow: str) -> str:
@@ -86,7 +70,10 @@ def workflow_summary(
         not literal
         or re.search(r"\b(?:e-?mail|pix|boleto|parcelado|a vista)\b", literal)
         or "\n\n\n\n" in template
-        or not _has_notice(lines)
+        or any(
+            _CONTRADICTION.search(_NO_CHARGE.sub("", " ".join(line.split())))
+            for line in literal.splitlines()
+        )
         or "{{installment_schedule}}" not in lines
         or "{{discount_details}}" not in lines
     ):
