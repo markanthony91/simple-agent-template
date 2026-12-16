@@ -1,0 +1,20 @@
+# Escala horizontal da Zerai
+
+A meta é manter 1.000 conversas WhatsApp ativas por 30 minutos com uma mensagem por pessoa a cada 30 segundos em média. Isso equivale a aproximadamente 33,33 mensagens por segundo. A meta anterior de 1.000 atendimentos por hora permanece como referência histórica. Os dois perfis têm cadências diferentes.
+
+| Fase | Estado | Condição para avançar |
+| --- | --- | --- |
+| 00 · Auditoria e baseline | PASS em 01/12/2026 | [Relatório da fase 00](fase-00.md) |
+| 01 · Desacoplar do legado | Pronta para iniciar mediante autorização da fase | Canário isolado com legado inacessível, inventário, exportação e teste de restauração. |
+| 02 · Sessões e checkpoints | Aguardando fase 01 | Dois workers independentes, alternância de turnos, restart e isolamento. |
+| 03 · Fila e recuperação | Aguardando fase 02 | Claim e perda de lease verificados. Reconciliar turnos sem repetir efeitos incertos. |
+| 04 · Concorrência e efeitos | Aguardando fase 03 | Ordem por conversa, handoff e reconciliação de envio validados. |
+| 05 · API e pool de workers | Aguardando fase 04 | Separação de funções, orçamento de conexões, readiness e drain demonstrados. |
+| 06 · Réplicas Railway | Aguardando fase 05 | Validar 1, 2, 4 e 8 em homologação com limites e custo aprovados. |
+| 07 · Observabilidade e quotas | Aguardando fase 06 | Correlação ponta a ponta, limites de fornecedores e recuperação de dependências. |
+| 08 · Carga e certificação | Aguardando fase 07 | Sustentar 33,33 msg/s por 30 minutos e reconciliar ingressos, respostas e efeitos. |
+| 09 · Migração progressiva | Aguardando fase 08 | Backup restaurável, rollout com rollback testado e autorização específica. |
+
+O benchmark reutilizável sustentou 3,5 msg/s durante uma hora com 1.000 conversas pré-abertas, duas réplicas locais e modelo sintético. O ensaio de certificação ainda está pendente. [Evidências de 28/11](../evidence/escala-sustentada-2026-11-28.md)
+
+Acompanhe a execução pelo [épico de capacidade](https://trello.com/c/pPbrCKm3). O roadmap determina uma autorização por fase. Réplicas, rotas reais, dados e retirada do legado têm aprovação separada.
