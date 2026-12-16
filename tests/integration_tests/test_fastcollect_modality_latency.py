@@ -10,7 +10,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from simple_agent.services import negotiation_presentation
+from simple_agent.services import negotiation_presentation, payment_quote
 from simple_agent.services.session_store import SessionStore
 from simple_agent.services.simulator_store import DEFAULT_FIXTURE, SimulatorStore
 from simple_agent.tool_middleware import (
@@ -1805,3 +1805,70 @@ def test_usedigi_date_condition_also_blocks_a_previous_quote(setup):
     assert "Em 3 pagamentos" in reply and "Em 2 pagamentos" not in reply
     assert_no_financial_action(key)
     assert model.calls == 0
+
+
+@pytest.mark.parametrize(
+    "policy", [USEDIGI_POLICY, USEDIGI_CASH_ONLY_POLICY], ids=["both", "cash"]
+)
+@pytest.mark.parametrize("choice", ["pix", "boleto"])
+def test_usedigi_asks_for_missing_cash_method_before_preview(setup, policy, choice):
+    policy = policy.replace("cash: [pix]", "cash: [pix, boleto]")
+    question = "À vista, qual fica melhor para você, Pix ou boleto?"
+    guess = "pix" if choice == "boleto" else "boleto"
+    key = "usedigi-choose-cash-method"
+
+    def quote(method):
+        return use(
+            "generate_payment_offer",
+            payment_type="cash",
+            method=method,
+            installments=1,
+            policy_path=USEDIGI_POLICY_PATH,
+        )
+
+    model = CountingModel(
+        responses=[
+            *([quote(guess)] if choice == "pix" else []),
+            use("okf_read", path=USEDIGI_POLICY_PATH),
+            quote(guess),
+            say(question),
+            quote(choice),
+        ]
+    )
+    turn = setup(scope=2, policy=policy)(key, model, optimize=True)
+    assert turn("Gostaria de pagar à vista.").content == question
+    assert "pending_payment_quote" not in SessionStore().read(key)
+    assert_no_financial_action(key)
+    assert turn(f"Pode ser via {choice}").additional_kwargs["payment_quote_id"]
+    assert SessionStore().read(key)["pending_payment_quote"]["method"] == choice
+    turn("podemos fechar")
+    assert [p["method"] for p in SessionStore().read(key)["payments"].values()] == [
+        choice
+    ]
+
+
+@pytest.mark.parametrize(
+    "phrase,method,allowed",
+    [
+        ("Pode ser no boleto", "boleto", True),
+        ("Mudar o Pix para boleto", "boleto", True),
+        ("Não quero Pix", "pix", False),
+        ("Não quero PIX, obrigado", "pix", False),
+        ("não quero pix, por favor", "pix", False),
+        ("Não quero pagar por pix.", "pix", False),
+        ("Pix sem desconto", "pix", True),
+        ("boleto ou pix, prefiro boleto", "boleto", True),
+        ("boleto ou pix, prefiro boleto", "pix", False),
+        ("prefiro pix em vez de boleto", "pix", True),
+        ("prefiro pix em vez de boleto", "boleto", False),
+        ("nao quero pix, quero boleto", "boleto", True),
+        ("nao quero pix, quero boleto", "pix", False),
+        ("Vocês aceitam PIX?", "pix", False),
+        ("Quero pagar à vista", "pix", False),
+        ("sim", "pix", False),
+        ("Boleto ou Pix?", "pix", False),
+        ("meu e-mail é pix@example.invalid", "pix", False),
+    ],
+)
+def test_usedigi_cash_method_evidence(phrase, method, allowed):
+    assert payment_quote.usedigi_cash_choice({}, method, phrase) is allowed

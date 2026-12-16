@@ -1560,6 +1560,8 @@ class DirectReplyMiddleware(AgentMiddleware):
             and len(attempts) == 1
         ):
             return None
+        if payload.get("reason") == "cash_method_required" and len(attempts) <= 2:
+            return None
         recovery = {
             "canonical_policy_required": "Read canonical_policy_path returned in this result with okf_read. Then retry once with that exact policy_path and the customer's existing payment type, method and installments. Do not ask the customer to repeat their choices. The target must pass all normal policy and receipt validations.",
             "offer_terms_missing": "Use the installment count already chosen in this conversation. If it is still missing or ambiguous, ask only for that field; never invent it.",
@@ -2682,7 +2684,13 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
             and (blocked_quote := payment_quote.usedigi_quote_block_reason(history))
         ):
             tools = [tool for tool in tools if tool.name != "generate_payment_offer"]
-            if blocked_quote == "quote_during_identity_verification":
+            if blocked_quote == "cash_method_required":
+                instruction = (
+                    "\nO pagamento à vista permite Pix e boleto. Siga o Workflow e "
+                    "pergunte qual meio a pessoa prefere. Aguarde a escolha antes "
+                    "de simular, confirmar ou solicitar o e-mail."
+                )
+            elif blocked_quote == "quote_during_identity_verification":
                 instruction = (
                     "\nConclua a etapa de identificação e contextualize o contrato. Aguarde "
                     "a manifestação da pessoa antes de avançar para uma simulação."
@@ -2759,7 +2767,9 @@ class FilterEnabledToolsMiddleware(AgentMiddleware):
                     " No escopo UseDigi, a política canônica vigente e os termos "
                     "elegíveis confirmados pelo backend determinam os limites e condições "
                     "comerciais. Use o Workflow, quando disponível, como orientação para "
-                    "a conversa. Trate seus valores, prazos e quantidades como exemplos, "
+                    "a conversa. Quando houver mais de um meio à vista, pergunte "
+                    "qual a pessoa prefere se ela ainda não escolheu. "
+                    "Trate valores, prazos e quantidades do Workflow como exemplos, "
                     "inclusive se estiverem escritos como um teto fixo. Preserve a "
                     "quantidade escolhida pelo cliente se for elegível. Quando a pessoa "
                     "quiser parcelar sem informar a quantidade, siga a etapa de oferta "

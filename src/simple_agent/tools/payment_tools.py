@@ -34,6 +34,7 @@ from simple_agent.services.payment_quote import (
     fastcollect_web_demo,
     free_text_consent_enabled,
     remember_cash_negotiation,
+    usedigi_cash_choice,
     usedigi_quote_block_reason,
     usedigi_registered_agreement,
 )
@@ -244,7 +245,7 @@ def generate_payment_offer(
                     )
                 ):
                     raise ValueError("discount_request_required")
-                policy_path, discount_percentage, _sole_method = (
+                policy_path, discount_percentage, sole_method = (
                     validate_requested_payment_policy(
                         state,
                         policy_path,
@@ -311,7 +312,15 @@ def generate_payment_offer(
                 )
                 return _json({"created": False, "reason": reason})
             source_message = latest_user_message(runtime)
-            message_id, _ = source_message
+            message_id, user_text = source_message
+            if (
+                state.get("portfolio_scope_id") == 2
+                and payment_type == "cash"
+                and not sole_method
+                and str(state.get("snapshot_id", "")).startswith("portfolio-2-")
+                and not usedigi_cash_choice(state, method, user_text)
+            ):
+                return _json({"created": False, "reason": "cash_method_required"})
             offer = _generate_offer(
                 {**state, "offers": {}},
                 payment_type,
