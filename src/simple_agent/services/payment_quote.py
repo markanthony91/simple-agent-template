@@ -3,6 +3,7 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 from itertools import groupby
+import json
 import re
 from typing import Any
 
@@ -260,6 +261,32 @@ def withdraws_quote(text: str) -> bool:
     )
 
 
+def usedigi_cash_choice(state: dict, method: str, text: str) -> bool:
+    """Keep an existing cash quote, but never let a tool argument pick the first method."""
+    text = " ".join(EMAIL_RE.sub("", text.casefold()).split()).rstrip(" ,.;!?")
+    mentioned = set(re.findall(r"\b(?:pix|boleto)\b", text))
+    if mentioned:
+        if re.search(r"\b(?:aceitam?|aceitando|dispon[ií]vel|permitido)\b", text):
+            return False
+        preference = re.split(r"[,.;]|\bmas\b", text)[-1].strip()
+        if chosen := cash_method_choice(preference.partition(" em vez de ")[0]):
+            return chosen == method
+        if re.search(r"\b(?:n[aã]o|sem (?:o )?(?:pix|boleto))\b", text):
+            return False
+        switch = re.search(
+            r"\b(?:trocar?|mudar?) (?:o )?(?:pix|boleto) (?:por|para|pelo) (?:o )?(pix|boleto)\b",
+            text,
+        )
+        return switch[1] == method if switch else mentioned == {method}
+    pending = state.get("pending_payment_quote") or {}
+    offer = pending.get("offer") or {}
+    if not offer or offer.get("snapshot_id") != state.get("snapshot_id"):
+        return False
+    if negotiation_presentation.OTHER_PAYMENT_METHOD.search(text):
+        return method != pending.get("method")
+    return offer.get("payment_type") == "cash" and method == pending.get("method")
+
+
 def usedigi_quote_block_reason(messages) -> str | None:
     history = iter(reversed(messages))
     for message in history:
@@ -279,6 +306,16 @@ def usedigi_quote_block_reason(messages) -> str | None:
             if withdraws_quote(text):
                 return "quote_withdrawn_by_customer"
             break
+        if message.type == "tool" and message.name == "generate_payment_offer":
+            try:
+                payload = json.loads(message.content)
+            except (TypeError, ValueError):
+                continue
+            if (
+                isinstance(payload, dict)
+                and payload.get("reason") == "cash_method_required"
+            ):
+                return "cash_method_required"
         if (message.type == "tool" and message.name == "verify_and_get_customer") or (
             message.type == "ai"
             and any(

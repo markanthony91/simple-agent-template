@@ -1,4 +1,12 @@
-# Agent Runtime — OKF simulator (0.26.1)
+# Agent Runtime — OKF simulator (0.26.3)
+
+## 0.26.3 — escolha do meio à vista na UseDigi
+
+Quando a política vinculada ao escopo 2 permite PIX e boleto à vista, a Sophia pede o
+meio de pagamento antes de simular um pedido genérico. Se a ferramenta
+receber uma escolha antecipada do modelo, devolve a pergunta ao Workflow sem
+criar proposta. A prévia já apresentada na sessão continua válida para a
+confirmação ou troca. Uma política com um único meio mantém o fluxo anterior.
 
 ## 0.26.1 — pedido dos três dígitos na UseDigi
 
