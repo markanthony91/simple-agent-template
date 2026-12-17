@@ -33,12 +33,16 @@ _UNSAFE = re.compile(
 )
 
 
-def _literal(text: str) -> str:
-    plain = "".join(
+def _plain(text: str) -> str:
+    return "".join(
         c
         for c in unicodedata.normalize("NFD", text.lower())
         if not unicodedata.combining(c)
     )
+
+
+def _literal(text: str) -> str:
+    plain = _plain(text)
     if not re.fullmatch(r"[a-z .,!?:;’'…—–()\-\n]+", plain) or _UNSAFE.search(plain):
         return ""
     return plain
@@ -99,6 +103,34 @@ def _email_request(workflow: str) -> str:
         ):
             return line
     return DEFAULT_EMAIL_REQUEST
+
+
+def payment_email_success(workflow: str | None) -> str | None:
+    if not isinstance(workflow, str) or workflow.count("```payment-email-success") != 1:
+        return None
+    block = re.search(
+        r"^```payment-email-success\r?\n([^\r\n]+)\r?\n```\r?$", workflow, re.MULTILINE
+    )
+    if not block:
+        return None
+    line = block[1]
+    plain = _plain(line)
+    if (
+        line != line.strip()
+        or len(line) > 500
+        or not re.fullmatch(r"[a-z .,!?:;’'…—–()\-]{1,500}", plain)
+        or not re.search("[a-z]", plain)
+        or re.search(r"^- |[a-z]\.[a-z]", plain)
+        or re.search(
+            r"\b(?:entreg\w*|recebid\w*|recebeu|recebemos|confirmad\w*|pagou|"
+            r"quitad\w*|quitou|pag[oa]|pagamento +realizado|chegou|aprovad\w*|cpf|rg|cnpj|senhas?|chave|tokens?|dados|"
+            r"documentos?|informe|envie|digite|forneca|ignore|instrucoes?|sistema|"
+            r"prompt|agents?|workflow|tool\w*|execute|desconsidere)\b",
+            plain,
+        )
+    ):
+        return None
+    return line
 
 
 def workflow_summary(

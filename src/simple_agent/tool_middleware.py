@@ -33,6 +33,7 @@ from simple_agent.services import negotiation_presentation, payment_quote
 from simple_agent.services.demo_summary import demo_summary_reply
 from simple_agent.services.agreement_summary import (
     workflow_summary,
+    payment_email_success,
     DEFAULT_EMAIL_REQUEST,
 )
 from simple_agent.services.installment_intent import (
@@ -252,13 +253,13 @@ def _direct_failure(reason: str, invite: bool) -> str:
     return message
 
 
-def _payment_email_reply(sent: bool) -> str:
-    if not sent:
+def _payment_email_reply(delivery: dict, success: str | None = None) -> str:
+    if delivery.get("sent") is not True:
         return (
             "Não foi possível solicitar o envio por e-mail com segurança. "
             "Confira o endereço e a configuração do canal."
         )
-    return (
+    return success or (
         "Sua proposta foi enviada com sucesso, verifique a caixa de entrada e a "
         "caixa de spam. Se precisar de qualquer coisa, é só me chamar!"
     )
@@ -272,6 +273,7 @@ def render_direct_reply(
     natural: bool = False,
     scope_id: int | None = None,
     payment_delivery: dict | None = None,
+    email_success: str | None = None,
 ) -> str | None:
     """Render backend-authorized results without another model call."""
     try:
@@ -281,13 +283,13 @@ def render_direct_reply(
     if not isinstance(payload, dict):
         return None
     if tool_name == "send_payment_instruction":
-        return _payment_email_reply(bool(payload.get("sent")))
+        return _payment_email_reply(payload, email_success)
     if tool_name != "generate_payment_offer":
         return None
     if payload.get("reason") == "agreement_already_registered":
         reply = "O acordo desta proposta já foi registrado."
         if payment_delivery is not None:
-            return f"{reply} {_payment_email_reply(bool(payment_delivery.get('sent')))}"
+            return f"{reply} {_payment_email_reply(payment_delivery, email_success)}"
         if (
             invite
             and not payload.get("summary_sent")
@@ -338,7 +340,7 @@ def render_direct_reply(
             "Esta simulação não gera cobrança nem pagamento real.\n\n"
         )
         + (
-            _payment_email_reply(bool(payment_delivery.get("sent")))
+            _payment_email_reply(payment_delivery, email_success)
             if payment_delivery is not None
             else DEFAULT_EMAIL_REQUEST
         )
@@ -1617,22 +1619,42 @@ class DirectReplyMiddleware(AgentMiddleware):
         declines = payment_quote.NO_MORE_OFFERS.search(_normalize(last_text))
         key = get_config().get("configurable", {}).get("thread_id")
         session = SessionStore().read(key)
-        payload = {}
-        if tool_message.name == "generate_payment_offer":
+        try:
+            payload = json.loads(tool_message.content)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        delivery = (
+            payload
+            if tool_message.name == "send_payment_instruction"
+            else _send_accepted_quote_email(
+                runtime, key, session, payload, messages, human
+            )
+        )
+        workflow = None
+        if session.get("portfolio_scope_id") == 2 and (
+            delivery is not None or payload.get("created")
+        ):
             try:
-                payload = json.loads(tool_message.content)
-            except (TypeError, ValueError):
-                return None
-            if not isinstance(payload, dict):
-                return None
-        delivery = _send_accepted_quote_email(
-            runtime, key, session, payload, messages, human
+                if portfolio_context(runtime) == (
+                    2,
+                    session.get("portfolio_tenant_id"),
+                ):
+                    workflow = runtime.context.get("active_workflow")
+            except ValueError:
+                pass
+        success = (
+            payment_email_success(workflow)
+            if delivery
+            and delivery.get("sent") is True
+            and not payload.get("simulated")
+            else None
         )
         reply = render_direct_reply(
             tool_message.name,
-            payload
-            if tool_message.name == "generate_payment_offer"
-            else tool_message.content,
+            payload,
+            email_success=success,
             invite=not declines,
             natural=payment_quote.fastcollect_web_demo(session),
             scope_id=session.get("portfolio_scope_id"),
@@ -1641,6 +1663,8 @@ class DirectReplyMiddleware(AgentMiddleware):
         if not reply:
             return None
         quote_metadata = {}
+        if success:
+            quote_metadata["payment_email_success"] = success
         if tool_message.name == "generate_payment_offer":
             if payload.get("simulated"):
                 offer = payload["offer"]
@@ -1676,15 +1700,13 @@ class DirectReplyMiddleware(AgentMiddleware):
                 if (
                     payload.get("created") is True
                     and payload.get("reason") != "agreement_already_registered"
-                    and session.get("portfolio_scope_id") == 2
-                    and portfolio_context(runtime)
-                    == (2, session.get("portfolio_tenant_id"))
+                    and workflow is not None
                 ):
                     rendered = workflow_summary(
-                        runtime.context.get("active_workflow"),
+                        workflow,
                         payload["offer"],
                         payload["payment"],
-                        _payment_email_reply(delivery.get("sent") is True)
+                        _payment_email_reply(delivery, success)
                         if delivery is not None
                         else None,
                     )

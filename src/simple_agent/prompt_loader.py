@@ -30,6 +30,11 @@ AGREEMENT_EMAIL_BLOCK = re.compile(
     r"^```agreement-email-request[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
     re.MULTILINE | re.DOTALL,
 )
+# Hide malformed multi-line copy too. Only the delivery renderer validates it.
+PAYMENT_EMAIL_SUCCESS_BLOCK = re.compile(
+    r"^[ \t]*```payment-email-success[ \t]*\r?\n.*?(?:^[ \t]*```[ \t]*\r?$|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
 AGREEMENT_LABELS_BLOCK = re.compile(
     r"^```agreement-labels[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
     re.MULTILINE | re.DOTALL,
@@ -67,6 +72,7 @@ def load_agent_prompt(
         IDENTITY_REQUEST_BLOCK,
         AGREEMENT_SUMMARY_BLOCK,
         AGREEMENT_EMAIL_BLOCK,
+        PAYMENT_EMAIL_SUCCESS_BLOCK,
         AGREEMENT_LABELS_BLOCK,
     ):
         active = block.sub("", active)

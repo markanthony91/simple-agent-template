@@ -1,4 +1,10 @@
-# Agent Runtime — OKF simulator (0.26.3)
+# Agent Runtime — OKF simulator (0.27.0)
+
+## 0.27.0 — confirmação de envio por e-mail na UseDigi
+
+O bloco opcional [`payment-email-success`](docs/CONTENT_CHANGES.md#envio-usedigi)
+personaliza a confirmação no escopo 2 após o aceite pelo canal. O Runtime
+preserva a resposta de falha e a redação padrão nas demais carteiras.
 
 ## 0.26.3 — escolha do meio à vista na UseDigi
 

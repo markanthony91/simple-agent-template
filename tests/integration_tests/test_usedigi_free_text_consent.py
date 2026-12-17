@@ -719,6 +719,8 @@ def test_usedigi_retries_authorized_email_after_agreement_was_persisted(
 def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
     isolated, monkeypatch, answer, addresses, provider_status, acknowledgements
 ):
+    from tests.unit_tests.test_direct_replies import EMAIL_SUCCESS, SUCCESS_BLOCK
+
     requests = []
 
     def channel_request(path, payload=None, *, scope_id, **kwargs):
@@ -766,6 +768,7 @@ def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
             "portfolio_context": {"scope_id": 2, "tenant_id": TENANT},
             "active_workflow": (
                 "```installment-quote\n{{installment_terms}}. Podemos fechar?\n```"
+                + SUCCESS_BLOCK
             ),
         },
     )
@@ -787,6 +790,9 @@ def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
         assert not requests
 
     final = turn(answer)
+    if provider_status != "accepted":
+        assert "payment_email_success" not in final[-1].additional_kwargs
+        assert EMAIL_SUCCESS not in final[-1].content
     if provider_status is None:
         assert_no_financial_action(KEY)
         assert not requests
@@ -797,7 +803,8 @@ def test_usedigi_early_email_keeps_quote_and_requires_explicit_consent(
     assert "informe o e-mail" not in final[-1].content
     assert all(address not in final[-1].content for address in addresses)
     if provider_status == "accepted":
-        assert "enviada com sucesso" in final[-1].content
+        assert final[-1].content.endswith(EMAIL_SUCCESS)
+        assert final[-1].additional_kwargs["payment_email_success"] == EMAIL_SUCCESS
     else:
         assert "Não foi possível solicitar o envio" in final[-1].content
     assert len(requests) == 1

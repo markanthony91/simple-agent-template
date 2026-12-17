@@ -186,7 +186,8 @@ Deixe o canal e a modalidade nas variáveis correspondentes. O campo
 `{{next_step}}` usa o pedido de e-mail somente se o serviço ainda não
 tentou o envio. O pedido é opcional, tem uma linha de até 300 caracteres
 e deve mencionar e-mail. Após a tentativa, o resultado do serviço determina
-a frase exibida. O status de envio não é editável.
+a frase exibida. A configuração abaixo personaliza a redação em caso de sucesso.
+O resultado do envio continua sob controle exclusivo do serviço.
 
 Se o bloco de resumo estiver ausente, duplicado ou inválido, o Runtime
 mantém o resumo anterior. Se apenas o pedido de e-mail estiver ausente ou
@@ -250,3 +251,26 @@ o Runtime retém os trechos provisórios até auditar a resposta, inclusive quan
 o modelo inicia uma frase antes de chamar uma ferramenta. A resposta formatada
 traz `workflow_identity_request` e `deterministic_reply` em `additional_kwargs`.
 Exiba a mensagem uma vez, preservando as quebras e sem adicionar um prefixo.
+
+<a id="envio-usedigi"></a>
+
+## Confirmação de envio na UseDigi
+
+Desde a versão 0.27.0, inclua o bloco abaixo uma única vez no Workflow
+da carteira 2. O Runtime remove o bloco das instruções do modelo.
+
+```payment-email-success
+Sua proposta foi enviada com sucesso! Confira sua caixa de entrada e a pasta de spam. Se precisar de qualquer coisa, é só me chamar!
+```
+
+A frase ocupa uma linha com até 500 caracteres de texto simples. Use letras,
+espaços e pontuação, sem variáveis, links, instruções internas ou pedidos de
+dados. O aceite pelo canal não garante recebimento nem quitação.
+
+Com carteira e cedente confirmados, o Runtime usa a frase apenas se o envio
+retornou `sent: true`. Ela pode aparecer sozinha, no campo `{{next_step}}` do
+resumo ou após o aviso de acordo já registrado. O Runtime registra o texto
+exato em `additional_kwargs.payment_email_success` junto de
+`deterministic_reply: true` apenas quando usa o bloco. Um bloco ausente,
+duplicado ou inválido mantém a redação padrão. Para reverter a personalização,
+remova o bloco na próxima versão do Workflow.
