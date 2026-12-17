@@ -221,6 +221,8 @@ class PostgresSessionStore:
         name_provided: bool = False,
         authenticated_fastcollect_demo: bool = False,
         demo_cpf_step: bool = False,
+        *,
+        whatsapp_pilot: bool = False,
     ) -> bool:
         """Pin a Playground session without falling back to the global fixture."""
         key = validate_thread_id(key)
@@ -244,6 +246,8 @@ class PostgresSessionStore:
             )
             state["portfolio_scope_id"] = scope_id
             state["portfolio_tenant_id"] = tenant_id
+            if whatsapp_pilot:
+                state["whatsapp_pilot"] = True
             if workflow_demo:
                 state.update(
                     unbound_session=True,
@@ -299,6 +303,20 @@ class PostgresSessionStore:
             row = db.execute(
                 "SELECT state FROM runtime.sessions WHERE id=%s FOR UPDATE", (key,)
             ).fetchone()
+            if whatsapp_pilot:
+                current = row[0] if row else {}
+                if scope_id != 1 or current.get("demo_session"):
+                    raise ValueError("portfolio_scope_mismatch")
+                if current.get("portfolio_scope_id") is None:
+                    if (
+                        current.get("whatsapp_scope_id") != scope_id
+                        or current.get("whatsapp_tenant_id") != tenant_id
+                        or not current.get("unbound_session")
+                        or not snapshot_id
+                    ):
+                        raise ValueError("portfolio_scope_mismatch")
+                elif not current.get("whatsapp_pilot"):
+                    raise ValueError("portfolio_scope_mismatch")
             if not row:
                 state = fresh()
                 created = db.execute(

@@ -1,3 +1,10 @@
+# Piloto local de WhatsApp do escopo 1 — 0.28.0
+
+- [x] Assistente separado, autorização por organização e UUID do assistente, versão de conhecimento vinculada e verificação privada de prontidão.
+- [x] Validação local com Central e Gateway, Redis e PostgreSQL descartáveis, modelo de teste e Meta simulada.
+- [ ] Validar o cadastro, a lista de ferramentas, os dados e o provedor reais antes de admitir um contato.
+- [ ] Manter o legado para conversas anteriores. A retirada definitiva depende do encerramento dos vínculos e da validação dos consumidores restantes.
+
 # Política canônica e horário de Brasília — 0.14.1 local
 
 - [x] Distinguir documento auxiliar de política com condições indefinidas.
