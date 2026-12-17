@@ -21,6 +21,7 @@ from decimal import Decimal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+import httpx
 import psycopg
 import redis
 import redis.asyncio as async_redis
@@ -50,7 +51,7 @@ from simple_agent.admin_graph_v2 import graph as admin_graph
 from simple_agent.checkpoint_order import OrderedPostgresSaver
 from simple_agent.delivery_segments import split_reply_for_delivery
 from simple_agent.managed_graph import graph as agent_graph
-from simple_agent.llm_control_plane import resolve_routes
+from simple_agent.llm_control_plane import resolve_routes, scope_one_pilot_id
 from simple_agent.raw_compiler_graph import graph as raw_graph
 from simple_agent.tools.payment_tools import send_voice_demo_email
 from simple_agent.services import content_changes, replica_storage
@@ -253,7 +254,8 @@ def _assistant(db, assistant_id):
     if assistant_id in GRAPHS:
         row = db.execute(
             """SELECT record FROM langgraph.legacy_assistants
-               WHERE graph_id=%s ORDER BY (record->>'version')::integer DESC LIMIT 1""",
+               WHERE graph_id=%s AND record->>'whatsapp_pilot' IS DISTINCT FROM 'true'
+               ORDER BY (record->>'version')::integer DESC LIMIT 1""",
             (assistant_id,),
         ).fetchone()
     else:
@@ -528,7 +530,6 @@ async def assistant_create(request):
         or set(metadata) != {"zerai_scope_id", "zerai_tenant_id"}
         or not isinstance(metadata.get("zerai_scope_id"), str)
         or not re.fullmatch(r"[1-9]\d{0,17}", metadata["zerai_scope_id"])
-        or int(metadata["zerai_scope_id"]) <= 1
         or not isinstance(metadata.get("zerai_tenant_id"), str)
         or not isinstance(context, dict)
         or context.get("portfolio_context")
@@ -549,6 +550,14 @@ async def assistant_create(request):
         UUID(metadata["zerai_tenant_id"])
     except ValueError:
         return _response({"detail": "invalid_request"}, 400)
+    pilot_id = None
+    if metadata["zerai_scope_id"] == "1":
+        pilot_id = scope_one_pilot_id(metadata["zerai_tenant_id"])
+        if not pilot_id or not all(
+            isinstance(context.get(field), str) and context[field].strip()
+            for field in _INSTRUCTION_FIELDS
+        ):
+            return _response({"detail": "invalid_request"}, 400)
     with _db() as db, db.transaction():
         db.execute(
             "SELECT pg_advisory_xact_lock(hashtext(%s))",
@@ -562,10 +571,18 @@ async def assistant_create(request):
         if len(existing) > 1:
             return _response({"detail": "assistant_provisioning_ambiguous"}, 409)
         if existing:
+            if pilot_id and (
+                existing[0]["record"]["assistant_id"] != pilot_id
+                or not existing[0]["record"].get("whatsapp_pilot")
+            ):
+                return _response({"detail": "pilot_assistant_conflict"}, 409)
             return _response(existing[0]["record"])
+        if pilot_id and _assistant(db, pilot_id):
+            return _response({"detail": "pilot_assistant_conflict"}, 409)
         now = datetime.now(UTC).isoformat()
         record = {
-            "assistant_id": str(uuid4()),
+            "assistant_id": pilot_id or str(uuid4()),
+            **({"whatsapp_pilot": True} if pilot_id else {}),
             "graph_id": "agent",
             "version": 1,
             "name": body["name"].strip(),
@@ -641,6 +658,9 @@ async def assistant_update(request):
             **previous,
             **{key: value for key, value in body.items() if key != "expected_version"},
         }
+        if previous.get("whatsapp_pilot"):
+            # First pilot is a frozen copy. Never repurpose an in-flight binding.
+            return _response({"detail": "pilot_assistant_conflict"}, 409)
         _commit_assistant(db, request, previous, record)
     return _response(record)
 
@@ -1061,6 +1081,78 @@ def _pinned_instruction_context(db, thread_id, context):
     return {**context, **row["instruction_snapshot"]}
 
 
+def _pilot_tenant(assistant):
+    metadata = assistant.get("metadata") or {}
+    context = assistant.get("context") or {}
+    tenant = metadata.get("zerai_tenant_id")
+    if (
+        not assistant.get("whatsapp_pilot")
+        or metadata.get("zerai_scope_id") != "1"
+        or not tenant
+        or scope_one_pilot_id(tenant) != assistant["assistant_id"]
+        or context.get("portfolio_context") != {"scope_id": "1", "tenant_id": tenant}
+        or os.getenv("CHANNELS_LLM_CONTROL_ENABLED") != "true"
+        or not isinstance(context.get("allowed_tools"), list)
+    ):
+        raise ValueError("pilot_scope_mismatch")
+    return tenant
+
+
+def _pilot_preflight(assistant_id):
+    with _db() as db:
+        assistant = _assistant(db, assistant_id)
+    if not assistant or assistant_id != assistant.get("assistant_id"):
+        raise ValueError("pilot_scope_mismatch")
+    tenant = _pilot_tenant(assistant)
+    if (
+        not _redis_enabled()
+        or not portfolio_okf_configured()
+        or not active_snapshot(1, tenant)
+    ):
+        raise ValueError("pilot_not_ready")
+    resolve_routes(assistant["context"], assistant_id)
+    return {"scope_id": 1, "tenant_id": tenant, "assistant_id": assistant_id}
+
+
+async def pilot_preflight(request):
+    try:
+        result = await run_in_threadpool(
+            _pilot_preflight, request.path_params["assistant_id"]
+        )
+    except (ValueError, OSError, RuntimeError, KeyError, httpx.HTTPError):
+        return _response({"detail": "pilot_not_ready"}, 409)
+    return _response(result)
+
+
+def _prepare_pilot(assistant, thread_id, prior):
+    if not assistant.get("whatsapp_pilot"):
+        if (
+            prior.get("channel") == "whatsapp"
+            and str(prior.get("scope_id")) == "1"
+            and scope_one_pilot_id(prior.get("tenant_id"))
+        ):
+            raise ValueError("pilot_scope_mismatch")
+        return
+    tenant = _pilot_tenant(assistant)
+    if (
+        not thread_id
+        or prior.get("channel") != "whatsapp"
+        or str(prior.get("scope_id")) != "1"
+        or prior.get("tenant_id") != tenant
+    ):
+        raise ValueError("pilot_scope_mismatch")
+    # Only resolve the portfolio bundle on the first turn. Never inherit the global OKF.
+    snapshot = None
+    if not prior.get("assistant_id"):
+        if not portfolio_okf_configured() or not (
+            snapshot := active_snapshot(1, tenant)
+        ):
+            raise ValueError("pilot_okf_unavailable")
+    PostgresSessionStore().ensure_portfolio(
+        thread_id, 1, tenant, snapshot_id=snapshot, whatsapp_pilot=True
+    )
+
+
 def _run(assistant_id, input_value, thread_id=None, stream=False, *, connection=None):
     with nullcontext(connection) if connection is not None else _db() as db:
         assistant = _assistant(db, assistant_id)
@@ -1085,6 +1177,8 @@ def _run(assistant_id, input_value, thread_id=None, stream=False, *, connection=
             ).fetchone()["locked"]:
                 raise ValueError("thread_busy")
         try:
+            if graph_id == "agent":
+                _prepare_pilot(assistant, thread_id, prior if thread_id else {})
             graph = copy.copy(GRAPHS[graph_id])
             config = assistant.get("config") or {}
             if thread_id:
@@ -1841,6 +1935,7 @@ app = Starlette(
         Route("/assistants/search", assistant_search, methods=["POST"]),
         Route("/assistants", assistant_create, methods=["POST"]),
         Route("/assistants/{assistant_id}", assistant_get),
+        Route("/assistants/{assistant_id}/whatsapp-pilot", pilot_preflight),
         Route("/assistants/{assistant_id}", assistant_update, methods=["PATCH"]),
         Route(
             "/assistants/{assistant_id}/versions", assistant_versions, methods=["POST"]

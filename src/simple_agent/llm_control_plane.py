@@ -10,6 +10,20 @@ import httpx
 from simple_agent.llm import create_configured_llm
 
 
+def scope_one_pilot_id(tenant_id: str) -> str | None:
+    """Only the explicitly paired WhatsApp assistant may use the OSS pilot."""
+    expected = os.getenv("SCOPE_ONE_OSS_TENANT_ID")
+    assistant = os.getenv("SCOPE_ONE_OSS_ASSISTANT_ID")
+    if not expected or expected != tenant_id or not assistant:
+        return None
+    try:
+        if str(UUID(expected)) == expected and str(UUID(assistant)) == assistant:
+            return assistant
+    except ValueError:
+        pass
+    return None
+
+
 def resolve_routes(context: dict, assistant_id: str) -> dict:
     portfolio = context.get("portfolio_context")
     if not isinstance(portfolio, dict):
@@ -18,7 +32,14 @@ def resolve_routes(context: dict, assistant_id: str) -> dict:
     tenant_id = portfolio.get("tenant_id")
     if isinstance(scope_id, str) and scope_id.isdigit():
         scope_id = int(scope_id)
-    if type(scope_id) is not int or scope_id <= 1:
+    if (
+        type(scope_id) is not int
+        or scope_id < 1
+        or (
+            scope_id == 1
+            and (not assistant_id or scope_one_pilot_id(tenant_id) != assistant_id)
+        )
+    ):
         raise ValueError("invalid_portfolio_scope")
     try:
         UUID(tenant_id)

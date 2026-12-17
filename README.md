@@ -1,4 +1,27 @@
-# Agent Runtime — OKF simulator (0.27.0)
+# Agent Runtime — OKF simulator (0.28.0)
+
+## 0.28.0 — piloto de WhatsApp da carteira 1
+
+A Central prepara uma cópia isolada das instruções com uma lista explícita de ferramentas.
+O cadastro exige a correspondência exata de `SCOPE_ONE_OSS_TENANT_ID` e
+`SCOPE_ONE_OSS_ASSISTANT_ID` nos dois serviços. Ambos ficam vazios por padrão.
+O identificador do assistente deve ser novo. O piloto fica fora da seleção genérica
+por nome de grafo e recusa alterações da cópia em uso.
+
+A rota interna autenticada `GET /assistants/{assistant_id}/whatsapp-pilot` verifica
+a associação, a habilitação da fila, a publicação OKF da carteira e a resolução de
+modelo pela Central. Requer PostgreSQL, Redis, `CHANNELS_LLM_CONTROL_ENABLED=true`,
+as credenciais do resolvedor e o serviço OKF da carteira. A resposta de sucesso
+contém apenas os identificadores de organização, carteira e assistente.
+Validar o acesso do modelo e a entrega da mensagem em ensaios separados.
+
+O Gateway prepara a sessão WhatsApp com carteira e organização explícitas. O
+primeiro turno vincula a versão do OKF à sessão. O piloto exige o canal WhatsApp
+e uma sessão nova preparada para a mesma carteira. Não permite reutilizar uma
+conversa antiga, uma sessão pública ou uma sessão de outra organização.
+Para parar novos envios, desativar a admissão na Central e manter os UUIDs
+nos dois serviços enquanto houver vínculos ativos. Ver o procedimento de
+operação em `zerai-channel-console/docs/PILOTO_ESCOPO_1.md`.
 
 ## 0.27.0 — confirmação de envio por e-mail na UseDigi
 
