@@ -138,3 +138,84 @@ def test_parallel_offers_and_crash_after_email_acceptance(
         state["deliveries"][retry["delivery_id"]]["request_id"] == retry["request_id"]
     )
     assert counts == (1, 1)
+
+
+def commit_then_wait(key, messages, context, committed):
+    # Stop between the payment commit and the response reaching the caller.
+    rt = runtime(key)
+    rt.state["messages"] = messages
+    rt.context.update(context)
+    with patch.object(payment_tools, "request_json", side_effect=AssertionError):
+        result = generate(rt)
+        assert "payment" in result, (
+            result.get("reason"),
+            result.get("created"),
+            result.get("simulated"),
+        )
+        committed.send(result["payment"]["payment_id"])
+        Event().wait(60)
+
+
+@pytest.mark.parametrize("scope", [2, 5])
+def test_worker_loss_after_installment_commit_before_reply(
+    isolated, monkeypatch, scope
+):
+    from simple_agent import tool_middleware
+    from simple_agent.services import negotiation_presentation
+    from simple_agent.services.session_store import SessionStore
+
+    dsn = os.getenv("OSS_REDIS_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("requires disposable PostgreSQL")
+    monkeypatch.setenv("SESSION_BACKEND", "postgres")
+    monkeypatch.setenv("SESSION_DATABASE_URL", dsn)
+    migrate()
+    key = f"commit-replay-{scope}-{uuid4()}"
+    rt = prepared(isolated, key)
+    with SessionStore().transaction(key) as state:
+        state.update(
+            portfolio_scope_id=scope,
+            portfolio_tenant_id="synthetic",
+            name_context={"provided": True, "source": "form"},
+        )
+    rt.context["portfolio_context"] = {"scope_id": scope, "tenant_id": "synthetic"}
+    reply_to_quote(rt, generate(rt), "Podemos fechar")
+    # Scope 5 requires classifier evidence for this phrase before invoking the tool.
+    if scope == 5:
+        with (
+            patch.object(tool_middleware, "get_config", return_value=rt.config),
+            patch.object(
+                negotiation_presentation, "_generate", return_value="ACEITE"
+            ) as classifier,
+        ):
+            accepted, _ = (
+                tool_middleware.PaymentConfirmationMiddleware()._record_free_text_acceptance(
+                    rt, (scope, "synthetic"), rt.state["messages"]
+                )
+            )
+            classifier.assert_called_once()
+            assert accepted["pending_payment_quote"]["acceptance_evidence"]
+    ctx = multiprocessing.get_context("spawn")
+    reader, writer = ctx.Pipe(duplex=False)
+    worker = ctx.Process(
+        target=commit_then_wait, args=(key, rt.state["messages"], rt.context, writer)
+    )
+    worker.start()
+    writer.close()
+    try:
+        assert reader.poll(30)
+        payment_id = reader.recv()
+    finally:
+        reader.close()
+        worker.kill()
+        worker.join(timeout=10)
+    assert worker.exitcode is not None and worker.exitcode < 0
+    with patch.object(payment_tools, "request_json", side_effect=AssertionError):
+        retry = generate(rt)
+    assert retry["payment"]["payment_id"] == payment_id
+    with SessionStore().transaction(key) as state:
+        assert [len(state[k]) for k in ("agreements", "payments", "deliveries")] == [
+            1,
+            1,
+            0,
+        ]
