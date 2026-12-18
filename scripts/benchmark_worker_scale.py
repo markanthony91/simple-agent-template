@@ -69,6 +69,24 @@ def distribution(rows):
     }
 
 
+async def interrupt_busy_worker(db, provider, process, arrivals):
+    # Stop only the subprocess returned by the disposable lab, never a user PID.
+    async with asyncio.timeout(30):
+        while True:
+            if len(provider.calls) == 12:
+                running, queued, victim = db.execute("""
+                    SELECT count(*) FILTER (WHERE status='running'),
+                           count(*) FILTER (WHERE status='queued'),
+                           count(*) FILTER (WHERE status='running' AND executor_service='worker-2')
+                    FROM langgraph.oss_runs
+                """).fetchone()
+                if (running, queued, victim) == (12, arrivals - 12, 4):
+                    process.kill()
+                    process.wait(timeout=5)
+                    return {"running": running, "queued": queued, "interrupted": victim}
+            await asyncio.sleep(0.02)
+
+
 async def measure(args, replica, provider, token, dsn, env):
     root = Path(env["HOME"])
     env.update(
@@ -93,11 +111,12 @@ async def measure(args, replica, provider, token, dsn, env):
     ) as client:
         ids = [await provision(client, origin, i, SCOPES) for i in range(2)]
         with psycopg.connect(dsn, autocommit=True) as db, observe_claims(dsn) as marks:
-            for count in (0, 1, 2, 0):
-                if count:
-                    with patch.dict(env, worker_env(root, origin, count)):
-                        workers.append(replica(f"worker-{count}"))
-                else:
+            stages = (args.slots // args.workers - 1,) if args.slots else (0, 1, 2, 0)
+            for count in stages:
+                for number in range(len(workers) + 1, count + 1):
+                    with patch.dict(env, worker_env(root, origin, number)):
+                        workers.append(replica(f"worker-{number}"))
+                if not count:
                     while workers:
                         _, process = workers.pop()
                         process.terminate()
@@ -109,9 +128,33 @@ async def measure(args, replica, provider, token, dsn, env):
                 before = db.execute(
                     "SELECT coalesce(max(admission_seq),0) FROM langgraph.oss_runs"
                 ).fetchone()[0]
-                report = await stage(
-                    client, [origin], ids, db, args.users, args, provider, marks, SCOPES
-                )
+                async with asyncio.TaskGroup() as group:
+                    if args.drop_worker:
+                        loss = group.create_task(
+                            interrupt_busy_worker(
+                                db, provider, workers[-1][1], args.arrivals
+                            )
+                        )
+                    report = await stage(
+                        client,
+                        [origin],
+                        ids,
+                        db,
+                        args.users,
+                        args,
+                        provider,
+                        marks,
+                        SCOPES,
+                    )
+                if args.drop_worker:
+                    report["loss"] = loss.result()
+                    report["loss"]["worker_lost"] = db.execute(
+                        "SELECT count(*) FROM langgraph.oss_runs "
+                        "WHERE executor_service='worker-2' AND error_code='worker_lost' AND status='failed'"
+                    ).fetchone()[0]
+                    report["loss"]["repeated_calls"] = sum(
+                        n - 1 for n in provider.calls.values()
+                    )
                 rows = db.execute(
                     "SELECT thread_id,executor_service FROM langgraph.oss_runs WHERE admission_seq>%s",
                     (before,),
@@ -141,9 +184,20 @@ async def measure(args, replica, provider, token, dsn, env):
                 expected = {"owner"} | {f"worker-{i + 1}" for i in range(count)}
                 if set(report["executor_turns"]) != expected:
                     raise RuntimeError("not all expected services handled turns")
+                errors = {}
+                statuses = {"succeeded": args.arrivals}
+                if args.drop_worker:
+                    # A lost turn may have produced an external effect. Never replay blindly.
+                    if (
+                        report["loss"]["worker_lost"] != 4
+                        or report["loss"]["repeated_calls"]
+                    ):
+                        raise RuntimeError("unexpected worker loss outcome")
+                    errors = {"run_failed": 4}
+                    statuses = {"succeeded": args.arrivals - 4, "failed": 4}
                 if (
-                    report["errors"]
-                    or report["db_statuses"] != {"succeeded": args.arrivals}
+                    report["errors"] != errors
+                    or report["db_statuses"] != statuses
                     or report["monotonic_queue_count"] != args.arrivals
                     or len(rows) != args.arrivals
                     or report["accepted_run_headers"] != args.arrivals
@@ -155,11 +209,27 @@ async def measure(args, replica, provider, token, dsn, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--slots", type=int, choices=(4, 8, 12), help="measure only this configuration"
+    )
+    parser.add_argument(
+        "--drop-worker",
+        action="store_true",
+        help="interrupt four in-flight turns on the last local worker (requires 12 slots and one burst)",
+    )
     parser.add_argument("--users", type=int, default=30)
     parser.add_argument("--arrivals", type=int, default=60)
     parser.add_argument("--spread", type=float, default=10)
     parser.add_argument("--model-seconds", type=float, default=1)
     args = parser.parse_args()
+    if args.drop_worker and not (
+        args.slots == 12
+        and 12 < args.arrivals == args.users
+        and 0 < args.spread < args.model_seconds
+    ):
+        parser.error(
+            "use --slots 12, users=arrivals > 12 and spread shorter than model time"
+        )
     if (
         args.output.exists()
         or not 2 <= args.users <= 1000

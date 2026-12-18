@@ -28,3 +28,55 @@ def test_previous_turn_must_be_present_and_in_order():
     assert not OrderedModel.valid_history(["abc-2"], "abc-2")
     assert not OrderedModel.valid_history(["abc-1", "abc-3"], "abc-3")
     assert not OrderedModel.valid_history(["def-1", "abc-2"], "abc-2")
+
+
+def test_worker_loss_rejects_a_shared_turn_or_wrong_topology(tmp_path, monkeypatch):
+    import sys
+
+    import pytest
+
+    from scripts import benchmark_worker_scale
+
+    for slots, arrivals in ((8, 36), (12, 72)):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "scale",
+                "--output",
+                str(tmp_path / "loss.json"),
+                "--drop-worker",
+                "--users",
+                "36",
+                "--arrivals",
+                str(arrivals),
+                "--slots",
+                str(slots),
+                "--spread",
+                "0.5",
+            ],
+        )
+        with pytest.raises(SystemExit) as error:
+            benchmark_worker_scale.main()
+        assert error.value.code == 2
+
+
+def test_worker_loss_waits_for_queue_and_four_active_turns():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from scripts.benchmark_worker_scale import interrupt_busy_worker
+
+    db, child = Mock(), Mock()
+    db.execute.return_value.fetchone.side_effect = [
+        (12, 23, 4),
+        (12, 24, 3),
+        (12, 24, 4),
+    ]
+    provider = SimpleNamespace(calls={str(i): 1 for i in range(12)})
+    stats = asyncio.run(interrupt_busy_worker(db, provider, child, 36))
+    assert stats == {"running": 12, "queued": 24, "interrupted": 4}
+    assert db.execute.call_count == 3
+    child.kill.assert_called_once_with()
+    child.wait.assert_called_once_with(timeout=5)

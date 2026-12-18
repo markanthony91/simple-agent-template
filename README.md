@@ -1,6 +1,6 @@
 # Agent Runtime — OKF simulator (0.28.0)
 
-[Ensaio local de escala horizontal com 4, 8 e 12 executores](docs/evidence/escala-horizontal-local-2026-12-17.md)
+[Ensaio local de escala horizontal com 4, 8 e 12 executores](docs/evidence/escala-horizontal-local-2026-12-17.md) · [Carga sustentada e perda de worker](docs/evidence/escala-sustentada-2026-12-18.md)
 
 ## 0.28.0 — piloto de WhatsApp da carteira 1
 

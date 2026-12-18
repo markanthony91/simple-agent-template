@@ -275,7 +275,9 @@ def schedule_metrics(results, stage_start):
     # Include client scheduling delay so a stalled generator cannot hide a late reply.
     windows = {}
     for r in results:
-        group = windows.setdefault(int((r["scheduled_at"] - stage_start) / 300), {})
+        # Avoid assigning a boundary at 300 s to the prior window due to float drift.
+        offset = round(r["scheduled_at"] - stage_start, 6)
+        group = windows.setdefault(int(offset // 300), {})
         counters = group.setdefault(r["channel"], {"turns": 0, "within_3s": 0})
         counters["turns"] += 1
         lag = r["start_at"] - r["scheduled_at"]
@@ -421,7 +423,8 @@ async def stage(
             item["channel"],
             str(scopes[MARKERS.index(item["scope"])]),
         ]:
-            err = "incorrect_durable_queue_class"
+            # A rejected request has no durable row. Keep the transport error.
+            err = err or "incorrect_durable_queue_class"
         if not err and by_id.get(item.get("run_id")) != (
             "succeeded",
             f"{item['scope']} {item['tag']}",
