@@ -45,6 +45,7 @@ def test_volume_owner_serves_two_execution_disks_after_a_new_release(
     )
     if not dsn or not redis:
         pytest.skip("requires disposable PostgreSQL and Redis")
+    monkeypatch.setenv("OKF_RAW_PILOT_SCOPE_ID", "2")
     origin = tmp_path / "owner"
     for var, directory in ROOTS.items():
         monkeypatch.setenv(var, str(origin / directory))
@@ -229,6 +230,46 @@ def test_volume_owner_serves_two_execution_disks_after_a_new_release(
             assert not list((tmp_path / number / "sim").rglob("*.json"))
             assert not list((tmp_path / number / "tools").rglob("*.json"))
 
+        check_scoped_policies(store, clients, read, prefix)
+
+
+def check_scoped_policies(store, clients, read, prefix):
+    from .test_fastcollect_modality_latency import (
+        POLICY_PATH,
+        USEDIGI_POLICY,
+        USEDIGI_POLICY_PATH,
+    )
+
+    sessions = []
+    limits = []
+    for scope, policy_path in ((2, USEDIGI_POLICY_PATH), (5, POLICY_PATH)):
+        SimulatorStore.for_portfolio(scope).save(
+            {
+                **DEFAULT_FIXTURE,
+                "company": "laboratorio",
+                "institution": "Carteira",
+                "product": "Produto",
+            }
+        )
+        for limit in (scope + 1, scope + 2):
+            key = f"{prefix}-{scope}-{limit}"
+            snapshot = store.portfolio_snapshot_id(scope, "synthetic", key)
+            store.cache_portfolio_bundle(
+                snapshot,
+                {
+                    "index.md": "# Teste",
+                    policy_path: USEDIGI_POLICY.replace(
+                        "max_installments: 3", f"max_installments: {limit}"
+                    ),
+                },
+            )
+            SessionStore().ensure_portfolio(key, scope, "synthetic", snapshot)
+            sessions.append(key)
+            limits.append(limit)
+            # Revisit every prior session through both worker disks after each publication.
+            for client in clients:
+                assert read(client, {"options": sessions}) == limits
+
 
 def test_execution_replica_claims_only_chat_graphs(monkeypatch):
     dsn = os.getenv("OSS_REDIS_TEST_DATABASE_URL")
@@ -280,4 +321,14 @@ def test_execution_replica_claims_only_chat_graphs(monkeypatch):
 
 if __name__ == "__main__":
     for line in sys.stdin:
-        print(json.dumps(probe(json.loads(line))))
+        request = json.loads(line)
+        if isinstance(request, dict):
+            from simple_agent.services.payment_options import payment_options
+
+            answers = [
+                payment_options(SessionStore().read(key), "installment")
+                for key in request["options"]
+            ]
+            print(json.dumps([opt and opt["installments"] for opt in answers]))
+        else:
+            print(json.dumps(probe(request)))

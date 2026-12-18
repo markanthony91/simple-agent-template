@@ -1,0 +1,1077 @@
+{
+  "grupo-4": {
+    "users": 300,
+    "arrivals": 1800,
+    "spread_s": 600.0,
+    "model_s": 1.0,
+    "stages": [
+      {
+        "users": 300,
+        "scheduled_arrivals": 1800,
+        "initial_to_last_request_seconds": 599.662,
+        "client_schedule_lag_seconds": {
+          "p50": 0.001,
+          "p95": 0.002,
+          "p99": 0.007,
+          "p100": 0.029
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 901,
+              "within_3s": 835
+            }
+          },
+          "1": {
+            "web": {
+              "turns": 899,
+              "within_3s": 899
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 1800,
+            "valid_replies": 1800,
+            "within_3s": 1734,
+            "within_3s_pct": 96.33,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.609,
+              "p95": 2.161,
+              "p99": 3.999,
+              "p100": 4.581
+            },
+            "queue_seconds": {
+              "p50": 0.027,
+              "p95": 1.348,
+              "p99": 3.26,
+              "p100": 3.823
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 900,
+              "scope-lab-B": 900
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:03:53.278276+00:00",
+        "model_calls": 1800,
+        "turns": 1800,
+        "seconds": 600.93,
+        "peak_requests": 15,
+        "http_bodies_sent": 1800,
+        "accepted_run_headers": 1800,
+        "peak_accepted_open_streams": 15,
+        "client_send_seconds": {
+          "p50": 0.001,
+          "p95": 0.003,
+          "p99": 0.009,
+          "p100": 0.083
+        },
+        "accept_seconds": {
+          "p50": 0.019,
+          "p95": 0.07,
+          "p99": 0.231,
+          "p100": 0.768
+        },
+        "stage_to_last_body_seconds": 599.67,
+        "stage_to_last_accept_seconds": 599.684,
+        "peak_arrivals_one_second": 3,
+        "peak_queued_sampled": 10,
+        "peak_running_sampled": 4,
+        "peak_db_client_connections_sampled": 12,
+        "db_statuses": {
+          "succeeded": 1800
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 0.027,
+          "p95": 1.348,
+          "p99": 3.26,
+          "p100": 3.823
+        },
+        "monotonic_queue_count": 1800,
+        "db_wall_queue_seconds": {
+          "p50": 0.025,
+          "p95": 1.761,
+          "p99": 3.678,
+          "p100": 49.718
+        },
+        "db_wall_queue_diff_over_one_second": 34,
+        "db_wall_queue_outside_client_bounds": 34,
+        "first_text_seconds": {
+          "p50": 0.609,
+          "p95": 2.161,
+          "p99": 3.999,
+          "p100": 4.581
+        },
+        "first_text_count": 1800,
+        "end_seconds": {
+          "p50": 1.211,
+          "p95": 2.813,
+          "p99": 4.696,
+          "p100": 5.205
+        },
+        "unique_db_runs": 1800,
+        "executor_turns": {
+          "owner": 1800
+        },
+        "threads_on_multiple_services": 0,
+        "slots": 4
+      }
+    ]
+  },
+  "grupo-8": {
+    "users": 300,
+    "arrivals": 3600,
+    "spread_s": 600.0,
+    "model_s": 1.0,
+    "stages": [
+      {
+        "users": 300,
+        "scheduled_arrivals": 3600,
+        "initial_to_last_request_seconds": 599.83,
+        "client_schedule_lag_seconds": {
+          "p50": 0.001,
+          "p95": 0.003,
+          "p99": 0.011,
+          "p100": 0.034
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 1800,
+              "within_3s": 1073
+            }
+          },
+          "1": {
+            "web": {
+              "turns": 1800,
+              "within_3s": 1680
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 3600,
+            "valid_replies": 3600,
+            "within_3s": 2753,
+            "within_3s_pct": 76.47,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 0.664,
+              "p95": 7.126,
+              "p99": 8.251,
+              "p100": 8.75
+            },
+            "queue_seconds": {
+              "p50": 0.033,
+              "p95": 6.353,
+              "p99": 7.215,
+              "p100": 8.047
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 1800,
+              "scope-lab-B": 1800
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:03:55.330026+00:00",
+        "model_calls": 3600,
+        "turns": 3600,
+        "seconds": 601.213,
+        "peak_requests": 57,
+        "http_bodies_sent": 3600,
+        "accepted_run_headers": 3600,
+        "peak_accepted_open_streams": 57,
+        "client_send_seconds": {
+          "p50": 0.002,
+          "p95": 0.005,
+          "p99": 0.017,
+          "p100": 0.085
+        },
+        "accept_seconds": {
+          "p50": 0.022,
+          "p95": 0.162,
+          "p99": 0.531,
+          "p100": 1.528
+        },
+        "stage_to_last_body_seconds": 599.836,
+        "stage_to_last_accept_seconds": 599.853,
+        "peak_arrivals_one_second": 6,
+        "peak_queued_sampled": 47,
+        "peak_running_sampled": 8,
+        "peak_db_client_connections_sampled": 27,
+        "db_statuses": {
+          "succeeded": 3600
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 0.033,
+          "p95": 6.353,
+          "p99": 7.215,
+          "p100": 8.047
+        },
+        "monotonic_queue_count": 3600,
+        "db_wall_queue_seconds": {
+          "p50": 0.03,
+          "p95": 6.669,
+          "p99": 53.085,
+          "p100": 53.879
+        },
+        "db_wall_queue_diff_over_one_second": 222,
+        "db_wall_queue_outside_client_bounds": 222,
+        "first_text_seconds": {
+          "p50": 0.664,
+          "p95": 7.126,
+          "p99": 8.251,
+          "p100": 8.75
+        },
+        "first_text_count": 3600,
+        "end_seconds": {
+          "p50": 1.268,
+          "p95": 7.806,
+          "p99": 8.867,
+          "p100": 9.432
+        },
+        "unique_db_runs": 3600,
+        "executor_turns": {
+          "owner": 1811,
+          "worker-1": 1789
+        },
+        "threads_on_multiple_services": 300,
+        "slots": 8
+      }
+    ]
+  },
+  "grupo-12": {
+    "users": 300,
+    "arrivals": 6000,
+    "spread_s": 600.0,
+    "model_s": 1.0,
+    "stages": [
+      {
+        "users": 300,
+        "scheduled_arrivals": 6000,
+        "initial_to_last_request_seconds": 673.077,
+        "client_schedule_lag_seconds": {
+          "p50": 11.761,
+          "p95": 71.051,
+          "p99": 72.788,
+          "p100": 73.917
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 3000,
+              "within_3s": 1756
+            }
+          },
+          "1": {
+            "web": {
+              "turns": 3000,
+              "within_3s": 0
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 6000,
+            "valid_replies": 6000,
+            "within_3s": 1756,
+            "within_3s_pct": 29.27,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 31.155,
+              "p95": 41.058,
+              "p99": 42.066,
+              "p100": 42.863
+            },
+            "queue_seconds": {
+              "p50": 30.261,
+              "p95": 39.675,
+              "p99": 40.772,
+              "p100": 41.857
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 3000,
+              "scope-lab-B": 3000
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:04:43.942701+00:00",
+        "model_calls": 6000,
+        "turns": 6000,
+        "seconds": 701.107,
+        "peak_requests": 300,
+        "http_bodies_sent": 6000,
+        "accepted_run_headers": 6000,
+        "peak_accepted_open_streams": 300,
+        "client_send_seconds": {
+          "p50": 0.002,
+          "p95": 0.014,
+          "p99": 0.028,
+          "p100": 0.075
+        },
+        "accept_seconds": {
+          "p50": 0.086,
+          "p95": 0.968,
+          "p99": 1.739,
+          "p100": 2.783
+        },
+        "stage_to_last_body_seconds": 673.089,
+        "stage_to_last_accept_seconds": 673.117,
+        "peak_arrivals_one_second": 13,
+        "peak_queued_sampled": 290,
+        "peak_running_sampled": 12,
+        "peak_db_client_connections_sampled": 41,
+        "db_statuses": {
+          "succeeded": 6000
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 30.261,
+          "p95": 39.675,
+          "p99": 40.772,
+          "p100": 41.857
+        },
+        "monotonic_queue_count": 6000,
+        "db_wall_queue_seconds": {
+          "p50": 29.98,
+          "p95": 57.794,
+          "p99": 82.281,
+          "p100": 87.673
+        },
+        "db_wall_queue_diff_over_one_second": 817,
+        "db_wall_queue_outside_client_bounds": 817,
+        "first_text_seconds": {
+          "p50": 31.155,
+          "p95": 41.058,
+          "p99": 42.066,
+          "p100": 42.863
+        },
+        "first_text_count": 6000,
+        "end_seconds": {
+          "p50": 31.824,
+          "p95": 41.879,
+          "p99": 42.817,
+          "p100": 43.77
+        },
+        "unique_db_runs": 6000,
+        "executor_turns": {
+          "worker-2": 2017,
+          "worker-1": 2036,
+          "owner": 1947
+        },
+        "threads_on_multiple_services": 300,
+        "slots": 12
+      }
+    ]
+  },
+  "lento-12": {
+    "users": 300,
+    "arrivals": 300,
+    "spread_s": 30.0,
+    "model_s": 3.19,
+    "stages": [
+      {
+        "users": 300,
+        "scheduled_arrivals": 300,
+        "initial_to_last_request_seconds": 29.892,
+        "client_schedule_lag_seconds": {
+          "p50": 0.003,
+          "p95": 0.054,
+          "p99": 0.121,
+          "p100": 0.142
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 300,
+              "within_3s": 12
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 300,
+            "valid_replies": 300,
+            "within_3s": 12,
+            "within_3s_pct": 4.0,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 42.489,
+              "p95": 71.455,
+              "p99": 73.84,
+              "p100": 74.314
+            },
+            "queue_seconds": {
+              "p50": 37.65,
+              "p95": 69.167,
+              "p99": 71.741,
+              "p100": 72.084
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 150,
+              "scope-lab-B": 150
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:06:43.904980+00:00",
+        "model_calls": 300,
+        "turns": 300,
+        "seconds": 105.824,
+        "peak_requests": 242,
+        "http_bodies_sent": 300,
+        "accepted_run_headers": 300,
+        "peak_accepted_open_streams": 240,
+        "client_send_seconds": {
+          "p50": 0.02,
+          "p95": 0.15,
+          "p99": 0.29,
+          "p100": 0.344
+        },
+        "accept_seconds": {
+          "p50": 0.59,
+          "p95": 2.779,
+          "p99": 3.45,
+          "p100": 3.712
+        },
+        "stage_to_last_body_seconds": 29.91,
+        "stage_to_last_accept_seconds": 30.634,
+        "peak_arrivals_one_second": 10,
+        "peak_queued_sampled": 228,
+        "peak_running_sampled": 12,
+        "peak_db_client_connections_sampled": 39,
+        "db_statuses": {
+          "succeeded": 300
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 37.65,
+          "p95": 69.167,
+          "p99": 71.741,
+          "p100": 72.084
+        },
+        "monotonic_queue_count": 300,
+        "db_wall_queue_seconds": {
+          "p50": 49.842,
+          "p95": 85.269,
+          "p99": 90.5,
+          "p100": 115.706
+        },
+        "db_wall_queue_diff_over_one_second": 54,
+        "db_wall_queue_outside_client_bounds": 52,
+        "first_text_seconds": {
+          "p50": 42.489,
+          "p95": 71.455,
+          "p99": 73.84,
+          "p100": 74.314
+        },
+        "first_text_count": 300,
+        "end_seconds": {
+          "p50": 44.146,
+          "p95": 73.113,
+          "p99": 75.553,
+          "p100": 75.986
+        },
+        "unique_db_runs": 300,
+        "executor_turns": {
+          "worker-1": 95,
+          "worker-2": 98,
+          "owner": 107
+        },
+        "threads_on_multiple_services": 0,
+        "slots": 12
+      }
+    ]
+  },
+  "perda-12": {
+    "users": 36,
+    "arrivals": 36,
+    "spread_s": 0.5,
+    "model_s": 3.19,
+    "stages": [
+      {
+        "users": 36,
+        "scheduled_arrivals": 36,
+        "initial_to_last_request_seconds": 0.484,
+        "client_schedule_lag_seconds": {
+          "p50": 0.001,
+          "p95": 0.01,
+          "p99": 0.015,
+          "p100": 0.015
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 36,
+              "within_3s": 8
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 36,
+            "valid_replies": 32,
+            "within_3s": 8,
+            "within_3s_pct": 22.22,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 6.442,
+              "p95": 13.7,
+              "p99": 13.79,
+              "p100": 13.79
+            },
+            "queue_seconds": {
+              "p50": 3.97,
+              "p95": 11.094,
+              "p99": 11.136,
+              "p100": 11.136
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 18,
+              "scope-lab-B": 18
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:06:00.227426+00:00",
+        "model_calls": 36,
+        "turns": 36,
+        "seconds": 16.277,
+        "peak_requests": 36,
+        "http_bodies_sent": 36,
+        "accepted_run_headers": 36,
+        "peak_accepted_open_streams": 36,
+        "client_send_seconds": {
+          "p50": 0.007,
+          "p95": 0.049,
+          "p99": 0.056,
+          "p100": 0.056
+        },
+        "accept_seconds": {
+          "p50": 0.572,
+          "p95": 0.683,
+          "p99": 0.693,
+          "p100": 0.693
+        },
+        "stage_to_last_body_seconds": 0.525,
+        "stage_to_last_accept_seconds": 1.062,
+        "peak_arrivals_one_second": 36,
+        "peak_queued_sampled": 24,
+        "peak_running_sampled": 12,
+        "peak_db_client_connections_sampled": 33,
+        "db_statuses": {
+          "succeeded": 32,
+          "failed": 4
+        },
+        "errors": {
+          "run_failed": 4
+        },
+        "queue_seconds": {
+          "p50": 3.97,
+          "p95": 11.094,
+          "p99": 11.136,
+          "p100": 11.136
+        },
+        "monotonic_queue_count": 36,
+        "db_wall_queue_seconds": {
+          "p50": 3.956,
+          "p95": 11.12,
+          "p99": 56.755,
+          "p100": 56.755
+        },
+        "db_wall_queue_diff_over_one_second": 1,
+        "db_wall_queue_outside_client_bounds": 1,
+        "first_text_seconds": {
+          "p50": 6.442,
+          "p95": 13.7,
+          "p99": 13.79,
+          "p100": 13.79
+        },
+        "first_text_count": 32,
+        "end_seconds": {
+          "p50": 11.103,
+          "p95": 16.124,
+          "p99": 16.15,
+          "p100": 16.15
+        },
+        "unique_db_runs": 36,
+        "loss": {
+          "running": 12,
+          "queued": 24,
+          "interrupted": 4,
+          "worker_lost": 4,
+          "repeated_calls": 0
+        },
+        "executor_turns": {
+          "worker-1": 16,
+          "owner": 16,
+          "worker-2": 4
+        },
+        "threads_on_multiple_services": 0,
+        "slots": 12
+      }
+    ]
+  },
+  "rampa": {
+    "users": 24,
+    "arrivals": 48,
+    "spread_s": 3.0,
+    "model_s": 0.4,
+    "stages": [
+      {
+        "users": 24,
+        "scheduled_arrivals": 48,
+        "initial_to_last_request_seconds": 3.958,
+        "client_schedule_lag_seconds": {
+          "p50": 0.001,
+          "p95": 0.734,
+          "p99": 1.025,
+          "p100": 1.025
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 48,
+              "within_3s": 38
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 48,
+            "valid_replies": 48,
+            "within_3s": 48,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 2.165,
+              "p95": 2.871,
+              "p99": 2.971,
+              "p100": 2.971
+            },
+            "queue_seconds": {
+              "p50": 1.778,
+              "p95": 2.598,
+              "p99": 2.673,
+              "p100": 2.673
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 24,
+              "scope-lab-B": 24
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:14:03.560109+00:00",
+        "model_calls": 48,
+        "turns": 48,
+        "seconds": 6.913,
+        "peak_requests": 24,
+        "http_bodies_sent": 48,
+        "accepted_run_headers": 48,
+        "peak_accepted_open_streams": 24,
+        "client_send_seconds": {
+          "p50": 0.003,
+          "p95": 0.011,
+          "p99": 0.016,
+          "p100": 0.016
+        },
+        "accept_seconds": {
+          "p50": 0.039,
+          "p95": 0.102,
+          "p99": 0.114,
+          "p100": 0.114
+        },
+        "stage_to_last_body_seconds": 3.964,
+        "stage_to_last_accept_seconds": 4.006,
+        "peak_arrivals_one_second": 16,
+        "peak_queued_sampled": 19,
+        "peak_running_sampled": 4,
+        "peak_db_client_connections_sampled": 12,
+        "db_statuses": {
+          "succeeded": 48
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 1.778,
+          "p95": 2.598,
+          "p99": 2.673,
+          "p100": 2.673
+        },
+        "monotonic_queue_count": 48,
+        "db_wall_queue_seconds": {
+          "p50": 1.714,
+          "p95": 2.607,
+          "p99": 48.463,
+          "p100": 48.463
+        },
+        "db_wall_queue_diff_over_one_second": 2,
+        "db_wall_queue_outside_client_bounds": 2,
+        "first_text_seconds": {
+          "p50": 2.165,
+          "p95": 2.871,
+          "p99": 2.971,
+          "p100": 2.971
+        },
+        "first_text_count": 48,
+        "end_seconds": {
+          "p50": 2.467,
+          "p95": 3.197,
+          "p99": 3.273,
+          "p100": 3.273
+        },
+        "unique_db_runs": 48,
+        "executor_turns": {
+          "owner": 48
+        },
+        "threads_on_multiple_services": 0,
+        "slots": 4
+      },
+      {
+        "users": 24,
+        "scheduled_arrivals": 48,
+        "initial_to_last_request_seconds": 3.194,
+        "client_schedule_lag_seconds": {
+          "p50": 0.001,
+          "p95": 0.178,
+          "p99": 0.32,
+          "p100": 0.32
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 48,
+              "within_3s": 48
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 48,
+            "valid_replies": 48,
+            "within_3s": 48,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 1.177,
+              "p95": 1.801,
+              "p99": 1.824,
+              "p100": 1.824
+            },
+            "queue_seconds": {
+              "p50": 0.645,
+              "p95": 1.264,
+              "p99": 1.372,
+              "p100": 1.372
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 24,
+              "scope-lab-B": 24
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:14:13.842925+00:00",
+        "model_calls": 48,
+        "turns": 48,
+        "seconds": 5.03,
+        "peak_requests": 24,
+        "http_bodies_sent": 48,
+        "accepted_run_headers": 48,
+        "peak_accepted_open_streams": 24,
+        "client_send_seconds": {
+          "p50": 0.004,
+          "p95": 0.015,
+          "p99": 0.016,
+          "p100": 0.016
+        },
+        "accept_seconds": {
+          "p50": 0.065,
+          "p95": 0.423,
+          "p99": 0.536,
+          "p100": 0.536
+        },
+        "stage_to_last_body_seconds": 3.206,
+        "stage_to_last_accept_seconds": 3.301,
+        "peak_arrivals_one_second": 16,
+        "peak_queued_sampled": 12,
+        "peak_running_sampled": 8,
+        "peak_db_client_connections_sampled": 22,
+        "db_statuses": {
+          "succeeded": 48
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 0.645,
+          "p95": 1.264,
+          "p99": 1.372,
+          "p100": 1.372
+        },
+        "monotonic_queue_count": 48,
+        "db_wall_queue_seconds": {
+          "p50": 0.651,
+          "p95": 1.367,
+          "p99": 47.549,
+          "p100": 47.549
+        },
+        "db_wall_queue_diff_over_one_second": 2,
+        "db_wall_queue_outside_client_bounds": 2,
+        "first_text_seconds": {
+          "p50": 1.177,
+          "p95": 1.801,
+          "p99": 1.824,
+          "p100": 1.824
+        },
+        "first_text_count": 48,
+        "end_seconds": {
+          "p50": 1.492,
+          "p95": 2.07,
+          "p99": 2.133,
+          "p100": 2.133
+        },
+        "unique_db_runs": 48,
+        "executor_turns": {
+          "owner": 27,
+          "worker-1": 21
+        },
+        "threads_on_multiple_services": 11,
+        "slots": 8
+      },
+      {
+        "users": 24,
+        "scheduled_arrivals": 48,
+        "initial_to_last_request_seconds": 2.936,
+        "client_schedule_lag_seconds": {
+          "p50": 0.001,
+          "p95": 0.008,
+          "p99": 0.009,
+          "p100": 0.009
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 48,
+              "within_3s": 48
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 48,
+            "valid_replies": 48,
+            "within_3s": 48,
+            "within_3s_pct": 100.0,
+            "met_95pct_in_3s": true,
+            "first_useful_seconds": {
+              "p50": 0.429,
+              "p95": 0.731,
+              "p99": 0.802,
+              "p100": 0.802
+            },
+            "queue_seconds": {
+              "p50": 0.034,
+              "p95": 0.09,
+              "p99": 0.116,
+              "p100": 0.116
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 24,
+              "scope-lab-B": 24
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:14:23.066100+00:00",
+        "model_calls": 48,
+        "turns": 48,
+        "seconds": 3.671,
+        "peak_requests": 16,
+        "http_bodies_sent": 48,
+        "accepted_run_headers": 48,
+        "peak_accepted_open_streams": 15,
+        "client_send_seconds": {
+          "p50": 0.004,
+          "p95": 0.012,
+          "p99": 0.023,
+          "p100": 0.023
+        },
+        "accept_seconds": {
+          "p50": 0.051,
+          "p95": 0.122,
+          "p99": 0.129,
+          "p100": 0.129
+        },
+        "stage_to_last_body_seconds": 2.941,
+        "stage_to_last_accept_seconds": 2.973,
+        "peak_arrivals_one_second": 16,
+        "peak_queued_sampled": 1,
+        "peak_running_sampled": 11,
+        "peak_db_client_connections_sampled": 32,
+        "db_statuses": {
+          "succeeded": 48
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 0.034,
+          "p95": 0.09,
+          "p99": 0.116,
+          "p100": 0.116
+        },
+        "monotonic_queue_count": 48,
+        "db_wall_queue_seconds": {
+          "p50": 0.032,
+          "p95": 0.092,
+          "p99": 0.117,
+          "p100": 0.117
+        },
+        "db_wall_queue_diff_over_one_second": 0,
+        "db_wall_queue_outside_client_bounds": 0,
+        "first_text_seconds": {
+          "p50": 0.429,
+          "p95": 0.731,
+          "p99": 0.802,
+          "p100": 0.802
+        },
+        "first_text_count": 48,
+        "end_seconds": {
+          "p50": 0.759,
+          "p95": 0.987,
+          "p99": 1.109,
+          "p100": 1.109
+        },
+        "unique_db_runs": 48,
+        "executor_turns": {
+          "worker-1": 17,
+          "worker-2": 13,
+          "owner": 18
+        },
+        "threads_on_multiple_services": 14,
+        "slots": 12
+      },
+      {
+        "users": 24,
+        "scheduled_arrivals": 48,
+        "initial_to_last_request_seconds": 4.273,
+        "client_schedule_lag_seconds": {
+          "p50": 0.001,
+          "p95": 1.108,
+          "p99": 1.337,
+          "p100": 1.337
+        },
+        "five_minute_windows_from_scheduled_arrival": {
+          "0": {
+            "web": {
+              "turns": 48,
+              "within_3s": 31
+            }
+          }
+        },
+        "channels": {
+          "web": {
+            "turns": 48,
+            "valid_replies": 48,
+            "within_3s": 43,
+            "within_3s_pct": 89.58,
+            "met_95pct_in_3s": false,
+            "first_useful_seconds": {
+              "p50": 2.534,
+              "p95": 3.033,
+              "p99": 3.092,
+              "p100": 3.092
+            },
+            "queue_seconds": {
+              "p50": 2.294,
+              "p95": 2.741,
+              "p99": 2.787,
+              "p100": 2.787
+            },
+            "turns_by_scope": {
+              "scope-lab-A": 24,
+              "scope-lab-B": 24
+            }
+          }
+        },
+        "started_utc": "2026-12-18T13:14:29.585538+00:00",
+        "model_calls": 48,
+        "turns": 48,
+        "seconds": 7.317,
+        "peak_requests": 24,
+        "http_bodies_sent": 48,
+        "accepted_run_headers": 48,
+        "peak_accepted_open_streams": 24,
+        "client_send_seconds": {
+          "p50": 0.002,
+          "p95": 0.006,
+          "p99": 0.008,
+          "p100": 0.008
+        },
+        "accept_seconds": {
+          "p50": 0.017,
+          "p95": 0.073,
+          "p99": 0.108,
+          "p100": 0.108
+        },
+        "stage_to_last_body_seconds": 4.276,
+        "stage_to_last_accept_seconds": 4.292,
+        "peak_arrivals_one_second": 16,
+        "peak_queued_sampled": 20,
+        "peak_running_sampled": 4,
+        "peak_db_client_connections_sampled": 13,
+        "db_statuses": {
+          "succeeded": 48
+        },
+        "errors": {},
+        "queue_seconds": {
+          "p50": 2.294,
+          "p95": 2.741,
+          "p99": 2.787,
+          "p100": 2.787
+        },
+        "monotonic_queue_count": 48,
+        "db_wall_queue_seconds": {
+          "p50": 2.133,
+          "p95": 2.756,
+          "p99": 48.266,
+          "p100": 48.266
+        },
+        "db_wall_queue_diff_over_one_second": 3,
+        "db_wall_queue_outside_client_bounds": 3,
+        "first_text_seconds": {
+          "p50": 2.534,
+          "p95": 3.033,
+          "p99": 3.092,
+          "p100": 3.092
+        },
+        "first_text_count": 48,
+        "end_seconds": {
+          "p50": 2.835,
+          "p95": 3.311,
+          "p99": 3.401,
+          "p100": 3.401
+        },
+        "unique_db_runs": 48,
+        "executor_turns": {
+          "owner": 48
+        },
+        "threads_on_multiple_services": 0,
+        "slots": 4
+      }
+    ]
+  },
+  "amostras_finais_cpu_rss": {
+    "4": {
+      "samples": 13,
+      "cpu_median": 0.417,
+      "peak_rss_sum_mib": 637
+    },
+    "8": {
+      "samples": 13,
+      "cpu_median": 0.981,
+      "peak_rss_sum_mib": 1521
+    },
+    "12": {
+      "samples": 13,
+      "cpu_median": 1.793,
+      "peak_rss_sum_mib": 2756
+    }
+  }
+}

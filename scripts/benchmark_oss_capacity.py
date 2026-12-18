@@ -43,6 +43,10 @@ class Model(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    @staticmethod
+    def valid_history(user, tag):
+        return all(t[:32] == tag[:32] for t in user)
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         user = [m["content"] for m in body["messages"] if m["role"] == "user"]
@@ -56,7 +60,7 @@ class Model(BaseHTTPRequestHandler):
             return
         # Check that every previous turn received by the provider belongs to this thread.
         self.server.calls[tag] += 1
-        scope = scopes[0] if all(t[:32] == tag[:32] for t in user) else "cross-thread"
+        scope = scopes[0] if self.valid_history(user, tag) else "cross-thread"
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -131,8 +135,8 @@ def stats(values):
     }
 
 
-async def provision(client, base, i):
-    scope = str(9001 + i)
+async def provision(client, base, i, scopes=(9001, 9002)):
+    scope = str(scopes[i])
     tenant = str(uuid4())
     response = await client.post(
         base + "/assistants",
@@ -271,7 +275,9 @@ def schedule_metrics(results, stage_start):
     # Include client scheduling delay so a stalled generator cannot hide a late reply.
     windows = {}
     for r in results:
-        group = windows.setdefault(int((r["scheduled_at"] - stage_start) / 300), {})
+        # Avoid assigning a boundary at 300 s to the prior window due to float drift.
+        offset = round(r["scheduled_at"] - stage_start, 6)
+        group = windows.setdefault(int(offset // 300), {})
         counters = group.setdefault(r["channel"], {"turns": 0, "within_3s": 0})
         counters["turns"] += 1
         lag = r["start_at"] - r["scheduled_at"]
@@ -291,7 +297,9 @@ def schedule_metrics(results, stage_start):
     }
 
 
-async def stage(client, bases, assistants, db, users, args, provider, marks):
+async def stage(
+    client, bases, assistants, db, users, args, provider, marks, scopes=(9001, 9002)
+):
     threads = [str(uuid4()) for _ in range(users)]
     # Deterministic mix across both portfolios, without putting one channel first.
     channels = [
@@ -413,9 +421,10 @@ async def stage(client, bases, assistants, db, users, args, provider, marks):
         err = item.get("error")
         if args.fair_queue and classes.get(item["tag"]) != [
             item["channel"],
-            str(9001 + MARKERS.index(item["scope"])),
+            str(scopes[MARKERS.index(item["scope"])]),
         ]:
-            err = "incorrect_durable_queue_class"
+            # A rejected request has no durable row. Keep the transport error.
+            err = err or "incorrect_durable_queue_class"
         if not err and by_id.get(item.get("run_id")) != (
             "succeeded",
             f"{item['scope']} {item['tag']}",
