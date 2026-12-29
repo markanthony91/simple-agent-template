@@ -1,4 +1,33 @@
-# Agent Runtime — OKF simulator (0.28.0)
+# Agent Runtime — OKF simulator (0.28.1)
+
+## 0.28.1 — leitura paginada de documentos OKF
+
+Para ler o Markdown completo, comece com `okf_read(path)`. Se a resposta
+terminar com `OKF_NEXT_OFFSET`, repita a chamada com o mesmo caminho e passe
+o número como `offset`. Os deslocamentos contam caracteres do documento.
+Desconsidere o prefixo `OKF_CANONICAL_PATH` e o marcador de continuação ao
+concatenar. Cada chamada verifica o acesso à versão fixada na conversa.
+
+Para ler uma regra, use `okf_search` e passe o título exato e o número de linha
+do resultado a `okf_read_section(path, heading, line=...)`. O número inclui
+o prefixo da ferramenta. Títulos repetidos exigem a linha. Repita os argumentos
+e use o cursor da própria seção para continuar. O cursor do arquivo não serve
+para uma seção.
+
+A seção repete as condições da política. Quando o cabeçalho ocupa mais de
+metade do limite de 15.000 caracteres, a apresentação da seção omite
+`sources` e `raw_batch_sources` e indica como ler as fontes. Se o cabeçalho
+restante com o título ainda ocupar mais de metade do limite, ele é paginado
+junto com o texto da seção. O original e a auditoria permanecem acessíveis
+por `okf_read`. A prévia administrativa e a seleção automática de FAQ mantêm
+seus limites anteriores.
+
+O recibo comercial continua identificando a versão e o hash do original.
+Na sessão, `okf_last_read.extent` indica o alcance da última sequência
+contígua de respostas da ferramenta. Os valores são `partial`, `section`
+e `document`. Pular uma página ou intercalar outro documento interrompe
+a sequência. O registro indica o que a ferramenta entregou, sem atestar
+a interpretação do modelo. Nenhuma migration ou variável adicional é necessária.
 
 ## 0.28.0 — piloto de WhatsApp da carteira 1
 

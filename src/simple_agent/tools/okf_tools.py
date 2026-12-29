@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from time import perf_counter
 
 from langchain_core.tools import tool
@@ -70,17 +71,40 @@ def _authorized_path(
     return canonical
 
 
-def _receipt(runtime, service, path, result):
-    canonical = service.canonical_path(path)
-    if "not found (no fuzzy match)" in result:
+def _receipt(runtime, service, canonical, result, offset, *, heading=None, line=None):
+    body = result.partition("\n\n")[2]
+    if heading is not None and body.startswith(
+        (f"Section '{heading}' not found (no fuzzy match)", "Ambiguous heading.")
+    ):
         return
     with (
         timed_phase("okf_receipt"),
         SessionStore().transaction(thread_id(runtime)) as state,
     ):
+        if state["snapshot_id"] != service.root.name:
+            raise ValueError("OKF snapshot changed during read")
+        # Offers compare receipts by value. Keep page progress separate and bounded.
         state["receipts"][canonical] = {
             "hash": fingerprint((service.root / canonical).read_text(encoding="utf-8")),
             "snapshot_id": state["snapshot_id"],
+        }
+        target = fingerprint(
+            json.dumps([state["snapshot_id"], canonical, heading, line])
+        )
+        previous = state.get("okf_last_read", {})
+        contiguous = offset == 0 or (
+            previous.get("target") == target
+            and previous.get("next_offset") == offset
+            and previous["contiguous"]
+        )
+        cursor = re.search(r"\n\nOKF_NEXT_OFFSET: ([0-9]{1,6})\Z", body)
+        extent = "document" if heading is None else "section"
+        state["okf_last_read"] = {
+            "path": canonical,
+            "target": target,
+            "contiguous": contiguous,
+            "next_offset": int(cursor[1]) if cursor else None,
+            "extent": extent if contiguous and not cursor else "partial",
         }
 
 
@@ -176,15 +200,17 @@ def okf_search(query: str, runtime: ToolRuntime, scope: str = "") -> str:
 
 @tool
 @timed_tool
-def okf_read(path: str, runtime: ToolRuntime) -> str:
-    """Read a complete OKF Markdown concept from the active bundle."""
+def okf_read(path: str, runtime: ToolRuntime, offset: int = 0) -> str:
+    """Read a Markdown document. While the page ends in OKF_NEXT_OFFSET,
+    repeat the same path with that offset before assuming the document is complete.
+    For a targeted rule use okf_search then okf_read_section."""
     started = perf_counter()
     try:
         service, allowed = _service(runtime)
         canonical = _authorized_path(service, allowed, path)
         with timed_phase("okf_document_read"):
-            result = service.read_file(canonical)
-        _receipt(runtime, service, canonical, result)
+            result = service.read_page(canonical, offset=offset)
+        _receipt(runtime, service, canonical, result, offset)
     except (FileNotFoundError, ValueError, KeyError, PermissionError) as error:
         result = _recoverable_error("okf_read", error, path=path)
     _log_call("okf_read", started, path=path)
@@ -194,17 +220,24 @@ def okf_read(path: str, runtime: ToolRuntime) -> str:
 @tool
 @timed_tool
 def okf_read_section(
-    path: str, heading: str, runtime: ToolRuntime, offset: int = 0
+    path: str,
+    heading: str,
+    runtime: ToolRuntime,
+    offset: int = 0,
+    line: int | None = None,
 ) -> str:
-    """Read an exact section plus its YAML metadata. If OKF_NEXT_OFFSET appears,
-    call with the same path and heading and pass that value as offset for more."""
+    """Read an exact heading with policy conditions. For repeated headings pass
+    line from okf_search. While the page ends in OKF_NEXT_OFFSET repeat path,
+    heading and line with that offset. Full provenance is available via okf_read."""
     started = perf_counter()
     try:
         service, allowed = _service(runtime)
         canonical = _authorized_path(service, allowed, path)
         with timed_phase("okf_document_read"):
-            result = service.read_section(canonical, heading, offset=offset)
-        _receipt(runtime, service, canonical, result)
+            result = service.read_section(canonical, heading, offset=offset, line=line)
+        _receipt(
+            runtime, service, canonical, result, offset, heading=heading, line=line
+        )
     except (FileNotFoundError, ValueError, KeyError, PermissionError) as error:
         result = _recoverable_error(
             "okf_read_section", error, path=path, heading=heading
