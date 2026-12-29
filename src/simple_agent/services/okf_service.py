@@ -4,9 +4,11 @@ import re
 import unicodedata
 from pathlib import Path
 
+import yaml
 
 from simple_agent.services.okf_navigation import IndexNavigation
 from simple_agent.services.okf_search_index import SEARCH_INDEX_CACHE, prepare_document
+from simple_agent.services.okf_validator import frontmatter
 from simple_agent.tool_timing import timed_phase
 
 
@@ -278,6 +280,23 @@ class OKFService(IndexNavigation):
         ).partition("\n\n")
         return prefix + gap + content[: self.max_chars_per_file]
 
+    @staticmethod
+    def _page(text: str, offset: int, budget: int) -> str:
+        if type(offset) is not int or offset < 0 or (offset and offset >= len(text)):
+            raise ValueError("Invalid OKF offset")
+        if len(text) - offset <= budget:
+            return text[offset:]
+        marker = "\n\nOKF_NEXT_OFFSET: "
+        size = budget - len(marker) - len(str(len(text)))
+        if size <= 0:
+            raise ValueError("Insufficient OKF page budget")
+        end = offset + size
+        return f"{text[offset:end]}{marker}{end}"
+
+    def read_page(self, relative_path: str, *, offset: int = 0) -> str:
+        prefix, gap, document = self.read_source(relative_path).partition("\n\n")
+        return prefix + gap + self._page(document, offset, self.max_chars_per_file)
+
     def read_source(
         self,
         relative_path: str,
@@ -415,6 +434,7 @@ class OKFService(IndexNavigation):
         active_files: set[str] | None = None,
         *,
         offset: int = 0,
+        line: int | None = None,
     ) -> str:
         """Read a section by exact heading only. Fuzzy resolution removed.
 
@@ -432,16 +452,12 @@ class OKFService(IndexNavigation):
         lines = content.splitlines()
         headings = self._extract_headings(content)
 
-        # EXACT MATCH ONLY: strict heading resolution
-        start = None
-        start_level = None
-        for index, title, level in headings:
-            if self._normalize(title) == target:
-                start, start_level = index, level
-                break
-
-        # No fuzzy fallback; report available headings and require exact retry
-        if start is None:
+        matches = [
+            (i, level)
+            for i, title, level in headings
+            if self._normalize(title) == target
+        ]
+        if not matches:
             available = ", ".join(f'"{title}"' for _, title, _ in headings) or "none"
             if len(available) > self.max_chars_per_file:
                 available = available[: self.max_chars_per_file - 1] + "…"
@@ -451,34 +467,46 @@ class OKFService(IndexNavigation):
                 "Retry with one of these exact headings."
             )
 
-        # Extract section content
-        collected = []
-        for line in lines[start + 1 :]:
-            match = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
-            if match and len(match.group(1)) <= start_level:
-                break
-            collected.append(line)
-        # Lifecycle/scope/conditions apply to every section. Dropping frontmatter
-        # makes a published policy indistinguishable from unapproved prose.
+        # Search line numbers include the canonical prefix and are one-based.
+        prefix = f"OKF_CANONICAL_PATH: {canonical}\n\n"
+        if line is None and len(matches) > 1:
+            choices = ", ".join(str(i + 1) for i, _ in matches[:20])
+            return (
+                prefix
+                + f"Ambiguous heading. Retry with line from okf_search or a heading line: {choices}."
+            )
+        if line is not None:
+            if type(line) is not int or not 1 <= line <= len(lines):
+                raise ValueError("Invalid OKF line")
+            matches = [(i, level) for i, level in matches if i < line]
+            if not matches:
+                raise ValueError("Line outside OKF section")
+        start, level = matches[-1]
+        end = next(
+            (i for i, _, depth in headings if i > start and depth <= level), len(lines)
+        )
+        if line is not None and line > end:
+            raise ValueError("Line outside OKF section")
+        section = "\n".join(lines[start + 1 : end])
+
+        # Repeat policy conditions, but don't let provenance crowd out the rule.
         document = content.partition("\n\n")[2]
         metadata = ""
+        limit = self.max_chars_per_file
         if document.startswith("---\n") and "\n---" in document[4:]:
             metadata = document[: document.index("\n---", 4) + 4] + "\n\n"
-        prefix = f"OKF_CANONICAL_PATH: {canonical}\n\n"
-        section = "\n".join(collected)
-        if offset < 0 or (offset and offset >= len(section)):
-            raise ValueError("Invalid OKF section offset")
-        header = metadata + lines[start]
-        if not section:
-            return prefix + header[: self.max_chars_per_file]
-        header += "\n"
-        remaining = section[offset:]
-        budget = self.max_chars_per_file - len(header)
-        if len(remaining) <= budget:
-            return prefix + header + remaining
-        # Reserve room for a forward cursor while repeating the heading and metadata.
-        marker = "\n\nOKF_NEXT_OFFSET: "
-        page_size = budget - len(marker) - len(str(len(section)))
-        if page_size <= 0:
-            return prefix + (header + remaining)[: self.max_chars_per_file]
-        return f"{prefix}{header}{remaining[:page_size]}{marker}{offset + page_size}"
+            if len(metadata) > limit // 2:
+                fields = frontmatter(document)
+                if "sources" in fields or "raw_batch_sources" in fields:
+                    fields.pop("sources", None)
+                    fields.pop("raw_batch_sources", None)
+                    metadata = (
+                        "---\n# Full provenance via okf_read\n"
+                        + yaml.safe_dump(fields, allow_unicode=True, sort_keys=False)
+                        + "---\n\n"
+                    )
+        header = metadata + lines[start] + ("\n" if section else "")
+        if len(header) > limit // 2:
+            # Even the operational header is large. Page it once with the body.
+            return prefix + self._page(header + section, offset, limit)
+        return prefix + header + self._page(section, offset, limit - len(header))
