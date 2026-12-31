@@ -933,8 +933,11 @@ async def thread_create(request):
 
 
 async def thread_get(request):
-    with _db() as db:
-        row = _thread(db, request.path_params["thread_id"])
+    try:
+        with _db() as db:
+            row = _thread(db, request.path_params["thread_id"])
+    except psycopg.OperationalError:
+        return _response({"detail": "dependency_unavailable"}, 503)
     return _response(row) if row else _response({"detail": "not_found"}, 404)
 
 

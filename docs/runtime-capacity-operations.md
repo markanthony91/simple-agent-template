@@ -24,3 +24,12 @@ concorrentes. A reutilização da chave com outro conteúdo, Assistant ou thread
 retorna HTTP 409. A garantia depende da retenção do registro em
 `langgraph.oss_runs`. Uma execução perdida que terminou em falha continua
 exigindo reconciliação das ferramentas antes de qualquer nova execução.
+
+## Recuperação da leitura da conversa
+
+No GET /threads/{thread_id}, uma falha operacional do PostgreSQL devolve
+HTTP 503 com o código dependency_unavailable. O Runtime não repete a leitura
+automaticamente. O cliente pode fazer nova leitura da mesma conversa após a
+recuperação de /info. A leitura de um identificador inexistente continua
+retornando 404. A verificação de autenticação ocorre antes do acesso ao banco.
+Essa resposta não autoriza o reenvio automático de mensagens ou ferramentas.
